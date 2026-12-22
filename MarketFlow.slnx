@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/API/src/">
+    <Project Path="API/src/MarketFlow.Api/MarketFlow.Api.csproj" />
+    <Project Path="API/src/MarketFlow.Application/MarketFlow.Application.csproj" />
+    <Project Path="API/src/MarketFlow.Domain/MarketFlow.Domain.csproj" />
+    <Project Path="API/src/MarketFlow.Infrastructure/MarketFlow.Infrastructure.csproj" />
+  </Folder>
+</Solution>
