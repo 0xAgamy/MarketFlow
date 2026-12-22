@@ -1,0 +1,3 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Intentionally empty: the Domain layer must stay dependency-free. -->
+</Project>
