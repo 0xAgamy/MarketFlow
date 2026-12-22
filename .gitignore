@@ -10,3 +10,12 @@ obj/
 .vs/
 .idea/
 .vscode
+*.user
+
+# Test results
+TestResults/
+
+# Angular (frontend client, added later)
+node_modules/
+.angular/
+dist/
