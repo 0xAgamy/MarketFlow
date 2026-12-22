@@ -5,4 +5,9 @@
     <Project Path="API/src/MarketFlow.Domain/MarketFlow.Domain.csproj" />
     <Project Path="API/src/MarketFlow.Infrastructure/MarketFlow.Infrastructure.csproj" />
   </Folder>
+  <Folder Name="/API/test/">
+    <Project Path="API/test/MarketFlow.ArchitectureTests/MarketFlow.ArchitectureTests.csproj" />
+    <Project Path="API/test/MarketFlow.IntegrationTests/MarketFlow.IntegrationTests.csproj" />
+    <Project Path="API/test/MarketFlow.UnitTests/MarketFlow.UnitTests.csproj" />
+  </Folder>
 </Solution>
