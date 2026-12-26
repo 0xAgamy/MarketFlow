@@ -18,6 +18,7 @@ csharp_new_line_before_finally = true
 
 # EF Core generated migrations keep their generated formatting.
 [**/Migrations/**]
+charset = unset
 csharp_style_namespace_declarations = block_scoped:silent
 dotnet_diagnostic.IDE0055.severity = silent
 dotnet_diagnostic.IDE0005.severity = silent

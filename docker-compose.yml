@@ -4,10 +4,12 @@ services:
     container_name: marketflow-mssql
     restart: unless-stopped
     ports:
-      - "${MSSQL_PORT:-1433}:1433"
+      - "1433:1433"
+    env_file:
+      - path: API/src/MarketFlow.Api/Env/.env
+        required: true
     environment:
       ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: ${SA_PASSWORD}
       MSSQL_PID: Developer
     volumes:
       - mssql_data:/var/opt/mssql
@@ -18,21 +20,5 @@ services:
       retries: 10
       start_period: 30s
 
-  redis:
-    image: redis:alpine
-    container_name: marketflow-redis
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-
 volumes:
   mssql_data:
-  redis_data:

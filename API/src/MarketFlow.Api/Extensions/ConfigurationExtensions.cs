@@ -4,20 +4,30 @@ public static class ConfigurationExtensions
 {
     public static WebApplicationBuilder LoadExternalConfiguration(this WebApplicationBuilder builder)
     {
-        var envConfigPath = FindEnvConfigFile();
-        if (envConfigPath is null)
-            throw new InvalidOperationException("Cannot find env/config.json file (see env/config.example.json)");
+        var envDirectory = FindEnvDirectory(builder.Environment.ContentRootPath)
+            ?? throw new InvalidOperationException(
+                "Cannot find Env/config.json file (see Env/config.example.json)");
 
-        builder.Configuration.AddJsonFile(envConfigPath);
+
+        builder.Configuration.AddJsonFile(Path.Combine(envDirectory, "appsettings.json"), optional: true);
+        builder.Configuration.AddJsonFile(
+            Path.Combine(envDirectory, $"appsettings.{builder.Environment.EnvironmentName}.json"),
+            optional: true);
+        builder.Configuration.AddJsonFile(Path.Combine(envDirectory, "config.json"), optional: false);
+
         return builder;
     }
 
-    private static string? FindEnvConfigFile()
+    private static string? FindEnvDirectory(string contentRootPath)
     {
-        for (var current = new DirectoryInfo(AppContext.BaseDirectory); current is not null; current = current.Parent)
+        foreach (var start in new[] { contentRootPath, AppContext.BaseDirectory })
         {
-            var candidate = Path.Combine(current.FullName, "env", "config.json");
-            if (File.Exists(candidate)) return candidate;
+            for (var current = new DirectoryInfo(start); current is not null; current = current.Parent)
+            {
+                var candidate = Path.Combine(current.FullName, "Env");
+                if (File.Exists(Path.Combine(candidate, "config.json")))
+                    return candidate;
+            }
         }
         return null;
     }

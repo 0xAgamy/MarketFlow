@@ -1,9 +1,0 @@
-{
-  "ConnectionStrings": {
-    "DefaultConnection": "Server=localhost,1433;Database=MarketFlow;User Id=sa;Password=<SA_PASSWORD from .env>;TrustServerCertificate=True",
-    "Redis": "localhost:6379"
-  },
-  "Redis": {
-    "CartDefaultExpiryInDays": 30
-  }
-}

@@ -1,6 +1,6 @@
 # Secrets / environment config
 .env
-env/config.json
+API/src/MarketFlow.Api/Env/config.json
 
 # Build output
 bin/

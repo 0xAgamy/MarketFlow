@@ -25,7 +25,8 @@ public class DependencyRuleTests
                 Infrastructure,
                 "Microsoft.EntityFrameworkCore",
                 "Npgsql",
-                "Microsoft.AspNetCore")
+                // IdentityUser (Models/User) is the one allowed ASP.NET dependency in Domain.
+                "Microsoft.AspNetCore.Mvc")
             .GetResult();
 
         Assert.True(result.IsSuccessful,

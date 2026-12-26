@@ -1,0 +1,29 @@
+{
+  "ConnectionStrings": {
+    "DefaultConnection": "Server=localhost,1433;Database=MarketFlow;User Id=sa;Password=<MSSQL_SA_PASSWORD from Env/.env>;TrustServerCertificate=True"
+  },
+  "Authentication": {
+    "Jwt": {
+      "Issuer": "MarketFlow",
+      "Audience": "MarketFlow.Client",
+      "SigningKey": "<at least 32 random characters>",
+      "ExpiryMinutes": 15
+    },
+    "OtpPepper": "<random pepper for OTP hashing>",
+    "RefreshTokenDays": 30,
+    "OtpValidMinutes": 10,
+    "PendingRegistrationValidMinutes": 30,
+    "PasswordResetValidMinutes": 15,
+    "ResendCooldownSeconds": 30,
+    "MaxOtpAttempts": 5,
+    "MaxResendCount": 5
+  },
+  "Email": {
+    "Host": "smtp.gmail.com",
+    "Port": 587,
+    "Username": "<your Gmail address>",
+    "Password": "<Google App Password (16 chars)>",
+    "FromEmail": "<your Gmail address>",
+    "FromName": "MarketFlow"
+  }
+}
