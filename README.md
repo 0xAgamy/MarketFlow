@@ -8,16 +8,15 @@ MarketFlow/
 ├── API/
 │   ├── src/
 │   │   ├── MarketFlow.Domain/          # entities only, zero dependencies
-│   │   ├── MarketFlow.Application/     # interfaces + specifications (depends on Domain)
-│   │   ├── MarketFlow.Infrastructure/  # EF Core, Redis cart, migrations (depends on Application)
-│   │   └── MarketFlow.Api/             # controllers, DTOs, middleware, Program.cs composition root
+│   │   ├── MarketFlow.Application/     # auth DTOs/interfaces (depends on Domain)
+│   │   ├── MarketFlow.Infrastructure/  # EF Core, Identity, auth services, migrations (depends on Application)
+│   │   └── MarketFlow.Api/             # AuthController, middleware, Program.cs; Env/ holds all environment config
 │   └── test/
 │       ├── MarketFlow.UnitTests/
 │       ├── MarketFlow.IntegrationTests/
 │       └── MarketFlow.ArchitectureTests/
 ├── Angular/                            # frontend client — scaffolded in a later phase
-├── env/config.json                     # local secrets (gitignored, see env/config.example.json)
-├── docker-compose.yml                  # SQL Server + Redis
+├── docker-compose.yml                  # SQL Server
 └── MarketFlow.slnx
 ```
 
@@ -27,8 +26,8 @@ Enforced by `API/test/MarketFlow.ArchitectureTests`.
 ## Run the backend locally
 
 ```bash
-cp env/config.example.json env/config.json   # set the sa password
-cp .env.example .env                          # set SA_PASSWORD to the same value
-docker compose up -d                          # SQL Server + Redis
+cp API/src/MarketFlow.Api/Env/config.example.json API/src/MarketFlow.Api/Env/config.json   # set the sa password + JWT key
+cp API/src/MarketFlow.Api/Env/.env.example API/src/MarketFlow.Api/Env/.env                 # MSSQL_SA_PASSWORD must match config.json
+docker compose up -d                          # SQL Server
 dotnet run --project API/src/MarketFlow.Api   # http://localhost:5227/swagger
 ```
