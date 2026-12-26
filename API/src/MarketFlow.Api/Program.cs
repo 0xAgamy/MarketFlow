@@ -4,63 +4,95 @@ using MarketFlow.Api.Middlewares;
 using MarketFlow.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
+using Serilog;
+using Serilog.Context;
 
-var builder = WebApplication.CreateBuilder(args);
+// Bootstrap logger: captures failures before the real (config-driven) logger exists.
+Log.Logger = new LoggerConfiguration()
+    .MinimumLevel.Information()
+    .WriteTo.Console()
+    .CreateLogger();
 
-builder.LoadExternalConfiguration();
-builder.Services.AddApiServices();
-builder.Services.AddInfrastructure(builder.Configuration);
-
-var jwtSection = builder.Configuration.GetSection("Authentication:Jwt");
-var signingKey = jwtSection["SigningKey"];
-if (string.IsNullOrWhiteSpace(signingKey) || signingKey.Length < 32)
+try
 {
-    throw new InvalidOperationException(
-        "Authentication:Jwt:SigningKey must be configured with at least 32 characters (see Env/config.example.json).");
-}
+    var builder = WebApplication.CreateBuilder(args);
 
-// AddIdentity (in AddInfrastructure) registers the cookie scheme as default;
-// explicitly make Bearer the default so [Authorize] endpoints expect JWTs.
-builder.Services.AddAuthentication(options =>
+    builder.LoadExternalConfiguration();
+    builder.Host.UseSerilog((context, loggerConfiguration) => loggerConfiguration
+        .ReadFrom.Configuration(context.Configuration)
+        .Enrich.FromLogContext()
+        .Enrich.WithProperty("Application", "MarketFlow"));
+
+    builder.Services.AddApiServices();
+    builder.Services.AddInfrastructure(builder.Configuration);
+
+    var jwtSection = builder.Configuration.GetSection("Authentication:Jwt");
+    var signingKey = jwtSection["SigningKey"];
+    if (string.IsNullOrWhiteSpace(signingKey) || signingKey.Length < 32)
     {
-        options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
-        options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
-        options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
-    })
-    .AddJwtBearer(options =>
-    {
-        options.TokenValidationParameters = new TokenValidationParameters
+        throw new InvalidOperationException(
+            "Authentication:Jwt:SigningKey must be configured with at least 32 characters (see Env/config.example.json).");
+    }
+
+    // AddIdentity (in AddInfrastructure) registers the cookie scheme as default;
+    // explicitly make Bearer the default so [Authorize] endpoints expect JWTs.
+    builder.Services.AddAuthentication(options =>
         {
-            ValidateIssuer = true,
-            ValidateAudience = true,
-            ValidateIssuerSigningKey = true,
-            ValidateLifetime = true,
-            ValidIssuer = jwtSection["Issuer"] ?? "MarketFlow",
-            ValidAudience = jwtSection["Audience"] ?? "MarketFlow.Client",
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey))
-        };
+            options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
+            options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+            options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+        })
+        .AddJwtBearer(options =>
+        {
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidateAudience = true,
+                ValidateIssuerSigningKey = true,
+                ValidateLifetime = true,
+                ValidIssuer = jwtSection["Issuer"] ?? "MarketFlow",
+                ValidAudience = jwtSection["Audience"] ?? "MarketFlow.Client",
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey))
+            };
+        });
+    builder.Services.AddAuthorization();
+
+    var app = builder.Build();
+
+    app.Use(async (context, next) =>
+    {
+        using (LogContext.PushProperty("CorrelationId", context.TraceIdentifier))
+        {
+            await next();
+        }
     });
-builder.Services.AddAuthorization();
+    app.UseSerilogRequestLogging();
+    app.UseMiddleware<ExceptionMiddleware>();
 
-var app = builder.Build();
+    app.UseCors(x => x.AllowAnyHeader().AllowAnyMethod()
+        .WithOrigins("http://localhost:4200", "https://localhost:4200"));
 
-app.UseMiddleware<ExceptionMiddleware>();
+    if (app.Environment.IsDevelopment())
+    {
+        app.UseSwagger();
+        app.UseSwaggerUI();
+    }
 
-app.UseCors(x => x.AllowAnyHeader().AllowAnyMethod()
-    .WithOrigins("http://localhost:4200", "https://localhost:4200"));
+    app.UseHttpsRedirection();
+    app.UseAuthentication();
+    app.UseAuthorization();
 
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI();
+    app.MapControllers();
+
+    await app.MigrateDatabaseAsync();
+
+    app.Run();
 }
-
-app.UseHttpsRedirection();
-app.UseAuthentication();
-app.UseAuthorization();
-
-app.MapControllers();
-
-await app.MigrateDatabaseAsync();
-
-app.Run();
+catch (Exception ex)
+{
+    Log.Fatal(ex, "Application terminated unexpectedly");
+}
+finally
+{
+    Log.CloseAndFlush();
+}
