@@ -1,4 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- Secrets/templates under Env/ must not be copied to build/publish output. -->
+  <ItemGroup>
+    <Content Remove="Env\config.json" />
+    <Content Remove="Env\config.example.json" />
+    <None Remove="Env\config.json" />
+    <None Remove="Env\config.example.json" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
     <PackageReference Include="Swashbuckle.AspNetCore" />

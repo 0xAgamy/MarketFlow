@@ -4,10 +4,12 @@ services:
     container_name: marketflow-mssql
     restart: unless-stopped
     ports:
-      - "${MSSQL_PORT:-1433}:1433"
+      - "1433:1433"
+    env_file:
+      - path: API/src/MarketFlow.Api/Env/.env
+        required: true
     environment:
       ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: ${SA_PASSWORD}
       MSSQL_PID: Developer
     volumes:
       - mssql_data:/var/opt/mssql
