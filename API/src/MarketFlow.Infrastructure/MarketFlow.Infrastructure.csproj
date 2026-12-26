@@ -1,4 +1,9 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!-- AddIdentity<TUser,TRole> DI extensions live in the ASP.NET Core shared framework. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\MarketFlow.Application\MarketFlow.Application.csproj" />
   </ItemGroup>
@@ -14,14 +19,10 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" />
-    <PackageReference Include="StackExchange.Redis" />
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />
+    <PackageReference Include="MailKit" />
     <!-- Pins the vulnerable transitive System.Security.Cryptography.Pkcs 9.0.11 (via Microsoft.Data.SqlClient) to a patched 10.x version -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" />
   </ItemGroup>
 
-  <ItemGroup>
-    <EmbeddedResource Include="Data\SeedData\products.json"
-                      LogicalName="MarketFlow.Infrastructure.Data.SeedData.products.json" />
-  </ItemGroup>
 </Project>

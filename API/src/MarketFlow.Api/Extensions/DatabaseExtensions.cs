@@ -5,7 +5,7 @@ namespace MarketFlow.Api.Extensions;
 
 public static class DatabaseExtensions
 {
-    public static async Task SeedDatabaseAsync(this WebApplication app)
+    public static async Task MigrateDatabaseAsync(this WebApplication app)
     {
         var retryCount = 0;
         const int maxRetries = 3;
@@ -18,7 +18,6 @@ public static class DatabaseExtensions
                 var context = scope.ServiceProvider.GetRequiredService<StoreContext>();
 
                 await context.Database.MigrateAsync();
-                await StoreContextSeed.SeedAsync(context);
                 return;
             }
             catch (Exception ex) when (++retryCount <= maxRetries)

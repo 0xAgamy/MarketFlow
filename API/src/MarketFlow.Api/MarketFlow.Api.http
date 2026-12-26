@@ -1,6 +1,32 @@
 @marketflow_HostAddress = http://localhost:5227
 
-GET {{marketflow_HostAddress}}/weatherforecast/
-Accept: application/json
+### Register
+POST {{marketflow_HostAddress}}/api/auth/register
+Content-Type: application/json
+
+{
+  "userName": "Test User",
+  "email": "user@example.com",
+  "password": "P@ssw0rd1",
+  "confirmPassword": "P@ssw0rd1"
+}
 
 ###
+# Verify email with the OTP from the (not yet wired) email dispatch / database
+POST {{marketflow_HostAddress}}/api/auth/verify-email
+Content-Type: application/json
+
+{
+  "email": "user@example.com",
+  "otp": "123456"
+}
+
+###
+POST {{marketflow_HostAddress}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "user@example.com",
+  "password": "P@ssw0rd1",
+  "deviceId": "dev-1"
+}

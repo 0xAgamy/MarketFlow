@@ -1,0 +1,160 @@
+using MarketFlow.Application.DTOs.Authentication;
+using MarketFlow.Application.Interfaces.Authentication;
+using MarketFlow.Application.Interfaces.Email;
+using MarketFlow.Application.Models;
+using MarketFlow.Domain.Models;
+using MarketFlow.Infrastructure.Data;
+using MarketFlow.Infrastructure.Options;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace MarketFlow.Infrastructure.Services.Authentication;
+
+public class PasswordService(
+    StoreContext context,
+    UserManager<User> userManager,
+    IOtpService otpService,
+    IOptions<AuthenticationOptions> options,
+    TimeProvider timeProvider,
+    IEmailService emailService) : IPasswordService
+{
+    private const string GenericResetMessage =
+        "If an account exists for this email, a password reset code has been sent.";
+
+    public async Task<ApiResponse> RequestResetAsync(
+        ForgotPasswordRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        var user = await userManager.FindByEmailAsync(request.Email);
+        if (user?.Email is null)
+        {
+            // Same response either way: do not reveal whether the account exists.
+            return ApiResponse.Ok(GenericResetMessage);
+        }
+
+        var normalizedEmail = NormalizeEmail(user.Email);
+        var existing = await context.PasswordResets
+            .Where(x => x.NormalizedEmail == normalizedEmail)
+            .OrderByDescending(x => x.CreatedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (existing is not null
+            && existing.UsedAtUtc is null
+            && existing.ExpiresAtUtc > now
+            && existing.LastCodeSentAtUtc is { } lastSent
+            && now - lastSent < TimeSpan.FromSeconds(options.Value.ResendCooldownSeconds))
+        {
+            return ApiResponse.Ok(GenericResetMessage);
+        }
+
+        var code = otpService.GenerateOtp();
+        var codeHash = otpService.HashOtp(code);
+
+        if (existing is null)
+        {
+            context.PasswordResets.Add(new PasswordReset
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                Email = user.Email,
+                NormalizedEmail = normalizedEmail,
+                CodeHash = codeHash,
+                CreatedAtUtc = now,
+                ExpiresAtUtc = now.AddMinutes(options.Value.PasswordResetValidMinutes),
+                LastCodeSentAtUtc = now,
+                Attempts = 0
+            });
+        }
+        else
+        {
+            existing.CodeHash = codeHash;
+            existing.ExpiresAtUtc = now.AddMinutes(options.Value.PasswordResetValidMinutes);
+            existing.LastCodeSentAtUtc = now;
+            existing.Attempts = 0;
+            existing.UsedAtUtc = null;
+        }
+
+        await context.SaveChangesAsync(cancellationToken);
+        await DispatchCodeAsync(user.Email, code, cancellationToken);
+
+        return ApiResponse.Ok(GenericResetMessage);
+    }
+
+    public async Task<ApiResponse> ResetPasswordAsync(
+        ResetPasswordRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (!string.Equals(request.NewPassword, request.ConfirmPassword, StringComparison.Ordinal))
+        {
+            return ApiResponse.Fail(
+                "Passwords do not match.",
+                ApiErrorType.Validation,
+                new Dictionary<string, string[]> { ["ConfirmPassword"] = ["Passwords do not match."] });
+        }
+
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        var user = await userManager.FindByEmailAsync(request.Email);
+        if (user is null)
+        {
+            return ApiResponse.Fail("Invalid or expired code.", ApiErrorType.Unauthorized);
+        }
+
+        var normalizedEmail = NormalizeEmail(request.Email);
+        var reset = await context.PasswordResets
+            .Where(x => x.NormalizedEmail == normalizedEmail && x.UsedAtUtc == null)
+            .OrderByDescending(x => x.CreatedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (reset is null || reset.ExpiresAtUtc <= now)
+        {
+            return ApiResponse.Fail("Invalid or expired code.", ApiErrorType.Unauthorized);
+        }
+
+        if (reset.Attempts >= options.Value.MaxOtpAttempts)
+        {
+            return ApiResponse.Fail("Too many attempts. Request a new code.", ApiErrorType.TooManyRequest);
+        }
+
+        if (!otpService.VerifyOtp(request.Code, reset.CodeHash))
+        {
+            reset.Attempts++;
+            await context.SaveChangesAsync(cancellationToken);
+            return ApiResponse.Fail("Invalid or expired code.", ApiErrorType.Unauthorized);
+        }
+
+        // Code verified: mint a short-lived Identity token and reset with it immediately.
+        var token = await userManager.GeneratePasswordResetTokenAsync(user);
+        var result = await userManager.ResetPasswordAsync(user, token, request.NewPassword);
+        if (!result.Succeeded)
+        {
+            return ApiResponse.Fail(
+                "Could not reset the password.",
+                ApiErrorType.Validation,
+                result.Errors
+                    .GroupBy(e => e.Code)
+                    .ToDictionary(g => g.Key, g => g.Select(e => e.Description).ToArray()));
+        }
+
+        reset.UsedAtUtc = now;
+        await context.SaveChangesAsync(cancellationToken);
+
+        return ApiResponse.Ok("Password reset successfully.");
+    }
+
+    private async Task DispatchCodeAsync(string email, string code, CancellationToken cancellationToken)
+    {
+        var subject = "Reset your password — MarketFlow";
+        var body = $"Your password reset code is {code}. " +
+            $"It expires in {options.Value.PasswordResetValidMinutes} minutes. " +
+            "If you did not request this, ignore this email.";
+
+        await emailService.SendEmailAsync(email, subject, body, cancellationToken);
+    }
+
+    private static string NormalizeEmail(string email)
+    {
+        return email.Trim().ToUpperInvariant();
+    }
+}

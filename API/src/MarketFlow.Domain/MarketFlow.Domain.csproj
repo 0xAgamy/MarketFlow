@@ -1,3 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
-  <!-- Intentionally empty: the Domain layer must stay dependency-free. -->
+  <ItemGroup>
+    <!-- IdentityUser base class for Models/User. Domain stays free of EF Core / ASP.NET Core MVC. -->
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+  </ItemGroup>
 </Project>
