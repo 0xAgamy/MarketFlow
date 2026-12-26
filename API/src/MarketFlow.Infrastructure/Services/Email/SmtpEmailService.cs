@@ -39,17 +39,25 @@ public class SmtpEmailService(
         message.Subject = subject;
         message.Body = new TextPart("plain") { Text = body };
 
-        using var client = new SmtpClient();
-        await client.ConnectAsync(emailOptions.Host, emailOptions.Port, SecureSocketOptions.StartTls, cancellationToken);
+        try
+        {
+            using var client = new SmtpClient();
+            await client.ConnectAsync(emailOptions.Host, emailOptions.Port, SecureSocketOptions.StartTls, cancellationToken);
 
-        // Google App Passwords are displayed grouped with spaces; the real password has none.
-        var password = emailOptions.Password.Replace(" ", string.Empty);
-        await client.AuthenticateAsync(emailOptions.UserName, password, cancellationToken);
+            // Google App Passwords are displayed grouped with spaces; the real password has none.
+            var password = emailOptions.Password.Replace(" ", string.Empty);
+            await client.AuthenticateAsync(emailOptions.UserName, password, cancellationToken);
 
-        await client.SendAsync(message, cancellationToken);
-        await client.DisconnectAsync(true, cancellationToken);
+            await client.SendAsync(message, cancellationToken);
+            await client.DisconnectAsync(true, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            // Never log the body: it may contain OTP/reset codes.
+            logger.LogError(ex, "Failed to send email to {To} with subject {Subject}", to, subject);
+            throw;
+        }
 
-        // Never log the body: it may contain OTP/reset codes.
         logger.LogInformation("Email sent to {To} with subject {Subject}.", to, subject);
     }
 }

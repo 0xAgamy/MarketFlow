@@ -7,6 +7,7 @@ using MarketFlow.Infrastructure.Data;
 using MarketFlow.Infrastructure.Options;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace MarketFlow.Infrastructure.Services.Authentication;
@@ -17,7 +18,8 @@ public class PasswordService(
     IOtpService otpService,
     IOptions<AuthenticationOptions> options,
     TimeProvider timeProvider,
-    IEmailService emailService) : IPasswordService
+    IEmailService emailService,
+    ILogger<PasswordService> logger) : IPasswordService
 {
     private const string GenericResetMessage =
         "If an account exists for this email, a password reset code has been sent.";
@@ -31,6 +33,7 @@ public class PasswordService(
         if (user?.Email is null)
         {
             // Same response either way: do not reveal whether the account exists.
+            logger.LogDebug("Password reset requested for unknown email {Email}", request.Email);
             return ApiResponse.Ok(GenericResetMessage);
         }
 
@@ -78,6 +81,7 @@ public class PasswordService(
 
         await context.SaveChangesAsync(cancellationToken);
         await DispatchCodeAsync(user.Email, code, cancellationToken);
+        logger.LogInformation("Password reset code sent to {Email}", user.Email);
 
         return ApiResponse.Ok(GenericResetMessage);
     }
@@ -120,6 +124,7 @@ public class PasswordService(
         if (!otpService.VerifyOtp(request.Code, reset.CodeHash))
         {
             reset.Attempts++;
+            logger.LogWarning("Invalid password reset code attempt {Attempts} for {Email}", reset.Attempts, request.Email);
             await context.SaveChangesAsync(cancellationToken);
             return ApiResponse.Fail("Invalid or expired code.", ApiErrorType.Unauthorized);
         }
@@ -129,6 +134,7 @@ public class PasswordService(
         var result = await userManager.ResetPasswordAsync(user, token, request.NewPassword);
         if (!result.Succeeded)
         {
+            logger.LogWarning("Password reset rejected for {Email}: {ErrorCodes}", request.Email, string.Join(",", result.Errors.Select(e => e.Code)));
             return ApiResponse.Fail(
                 "Could not reset the password.",
                 ApiErrorType.Validation,
@@ -140,6 +146,7 @@ public class PasswordService(
         reset.UsedAtUtc = now;
         await context.SaveChangesAsync(cancellationToken);
 
+        logger.LogInformation("Password reset completed for {Email}", request.Email);
         return ApiResponse.Ok("Password reset successfully.");
     }
 

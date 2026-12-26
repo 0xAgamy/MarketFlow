@@ -7,6 +7,7 @@ using MarketFlow.Infrastructure.Data;
 using MarketFlow.Infrastructure.Options;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace MarketFlow.Infrastructure.Services.Authentication;
@@ -17,7 +18,8 @@ public class PendingRegistrationService(
     IOtpService otpService,
     IOptions<AuthenticationOptions> options,
     TimeProvider timeProvider,
-    IEmailService emailService) : IPendingRegistrationService
+    IEmailService emailService,
+    ILogger<PendingRegistrationService> logger) : IPendingRegistrationService
 {
     private readonly PasswordHasher<User> _passwordHasher = new();
 
@@ -54,6 +56,7 @@ public class PendingRegistrationService(
 
         if (await userManager.FindByEmailAsync(email) is not null)
         {
+            logger.LogWarning("Registration attempted for existing account {Email}", email);
             return ApiResponse<RegisterResponseDto>.Fail(
                 "An account with this email already exists.",
                 ApiErrorType.Conflict);
@@ -89,6 +92,7 @@ public class PendingRegistrationService(
         await context.SaveChangesAsync(cancellationToken);
 
         await DispatchOtpAsync(email, otp, cancellationToken);
+        logger.LogInformation("Registration started for {Email}; verification code sent", email);
 
         return ApiResponse<RegisterResponseDto>.Ok(
             ToResponse(pending, now),
@@ -122,6 +126,7 @@ public class PendingRegistrationService(
         if (!otpService.VerifyOtp(request.Otp, pending.OtpHash))
         {
             pending.OtpAttempts++;
+            logger.LogWarning("Invalid verification OTP attempt {Attempts} for {Email}", pending.OtpAttempts, pending.Email);
             await context.SaveChangesAsync(cancellationToken);
             return ApiResponse.Fail("Invalid verification code.", ApiErrorType.Unauthorized);
         }
@@ -160,6 +165,7 @@ public class PendingRegistrationService(
         context.PendingRegistrations.Remove(pending);
         await context.SaveChangesAsync(cancellationToken);
 
+        logger.LogInformation("Account created for {Email} (user {UserId})", email, user.Id);
         return ApiResponse.Ok("Email verified. Registration completed.");
     }
 
@@ -212,6 +218,7 @@ public class PendingRegistrationService(
 
         await context.SaveChangesAsync(cancellationToken);
         await DispatchOtpAsync(pending.Email, otp, cancellationToken);
+        logger.LogInformation("Verification code resent to {Email} (resend count {ResendCount})", pending.Email, pending.ResendCount);
 
         return ApiResponse<RegisterResponseDto>.Ok(
             ToResponse(pending, now),

@@ -6,6 +6,7 @@ using MarketFlow.Domain.Models;
 using MarketFlow.Infrastructure.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace MarketFlow.Infrastructure.Services.Authentication;
 
@@ -14,7 +15,8 @@ public class AuthService(
     IPendingRegistrationService pendingRegistrationService,
     IJwtService jwtService,
     IRefreshTokenService refreshTokenService,
-    StoreContext context) : IAuthService
+    StoreContext context,
+    ILogger<AuthService> logger) : IAuthService
 {
     public Task<ApiResponse<RegisterResponseDto>> RegisterAsync(
         RegisterRequestDto request,
@@ -30,6 +32,7 @@ public class AuthService(
         var user = await userManager.FindByEmailAsync(request.Email);
         if (user is null)
         {
+            logger.LogWarning("Failed login attempt for unknown email {Email}", request.Email);
             return ApiResponse<LoginResponseDto>.Fail(
                 "Invalid email or password.",
                 ApiErrorType.Unauthorized);
@@ -37,6 +40,7 @@ public class AuthService(
 
         if (!user.EmailConfirmed)
         {
+            logger.LogWarning("Login blocked for unverified email {Email}", request.Email);
             return ApiResponse<LoginResponseDto>.Fail(
                 "Please verify your email before signing in.",
                 ApiErrorType.Forbidden);
@@ -44,6 +48,7 @@ public class AuthService(
 
         if (!await userManager.CheckPasswordAsync(user, request.Password))
         {
+            logger.LogWarning("Failed login attempt for {Email}: wrong password", request.Email);
             return ApiResponse<LoginResponseDto>.Fail(
                 "Invalid email or password.",
                 ApiErrorType.Unauthorized);
@@ -62,6 +67,8 @@ public class AuthService(
             cancellationToken);
 
         var roles = await userManager.GetRolesAsync(user);
+
+        logger.LogInformation("User {UserId} logged in from device {DeviceId}", user.Id, deviceId);
 
         return ApiResponse<LoginResponseDto>.Ok(
             new LoginResponseDto
@@ -117,6 +124,11 @@ public class AuthService(
 
         var rotation = await refreshTokenService.RotateAsync(request.RefreshToken, cancellationToken);
 
+        if (rotation.Status == RefreshTokenRotationStatus.Reused)
+            logger.LogWarning("Refresh token reuse detected for user {UserId} device {DeviceId}; all sessions revoked", rotation.UserId, rotation.DeviceId);
+        else if (rotation.Status == RefreshTokenRotationStatus.Invalid)
+            logger.LogDebug("Refresh token rotation rejected as invalid");
+
         return rotation.Status switch
         {
             RefreshTokenRotationStatus.Rotated => await ToRefreshResponseAsync(rotation, cancellationToken),
@@ -139,6 +151,7 @@ public class AuthService(
         }
 
         await refreshTokenService.RevokeAllAsync(userId, cancellationToken);
+        logger.LogInformation("All sessions revoked for user {UserId}", userId);
         return ApiResponse.Ok("All sessions revoked.");
     }
 
@@ -155,6 +168,7 @@ public class AuthService(
 
         if (!await userManager.CheckPasswordAsync(user, request.Password))
         {
+            logger.LogWarning("Failed delete-account attempt for user {UserId}: wrong password", userId);
             return ApiResponse.Fail("Invalid password.", ApiErrorType.Unauthorized);
         }
 
@@ -177,6 +191,7 @@ public class AuthService(
                     .ToDictionary(g => g.Key, g => g.Select(e => e.Description).ToArray()));
         }
 
+        logger.LogInformation("Account deleted for user {UserId}", userId);
         return ApiResponse.Ok("Account deleted.");
     }
 
@@ -184,7 +199,8 @@ public class AuthService(
         LogoutRequestDto request,
         CancellationToken cancellationToken = default)
     {
-        await refreshTokenService.RevokeByTokenAsync(request.RefreshToken, cancellationToken);
+        var revoked = await refreshTokenService.RevokeByTokenAsync(request.RefreshToken, cancellationToken);
+        logger.LogInformation("Logout requested; refresh token revoked: {Revoked}", revoked);
         return ApiResponse.Ok("Logged out successfully.");
     }
 

@@ -7,6 +7,7 @@ using MarketFlow.Domain.Models;
 using MarketFlow.Infrastructure.Data;
 using MarketFlow.Infrastructure.Options;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace MarketFlow.Infrastructure.Services.Authentication;
@@ -14,7 +15,8 @@ namespace MarketFlow.Infrastructure.Services.Authentication;
 public class RefreshTokenService(
     StoreContext context,
     IOptions<AuthenticationOptions> options,
-    TimeProvider timeProvider) : IRefreshTokenService
+    TimeProvider timeProvider,
+    ILogger<RefreshTokenService> logger) : IRefreshTokenService
 {
     public async Task<RefreshTokenResultDto> CreateAsync(
         CreateRefreshTokenDto request,
@@ -37,6 +39,8 @@ public class RefreshTokenService(
 
         context.RefreshTokens.Add(entity);
         await context.SaveChangesAsync(cancellationToken);
+
+        logger.LogDebug("Refresh token created for user {UserId} device {DeviceId}", entity.UserId, entity.DeviceId);
 
         return new RefreshTokenResultDto
         {
@@ -66,6 +70,8 @@ public class RefreshTokenService(
             await RevokeAllActiveAsync(entity.UserId, now, cancellationToken);
             await context.SaveChangesAsync(cancellationToken);
 
+            logger.LogWarning("Refresh token reuse detected for user {UserId} device {DeviceId}; all sessions revoked", entity.UserId, entity.DeviceId);
+
             return new RefreshTokenRotationResultDto
             {
                 Status = RefreshTokenRotationStatus.Reused,
@@ -78,6 +84,7 @@ public class RefreshTokenService(
         {
             entity.RevokedAtUtc = now;
             await context.SaveChangesAsync(cancellationToken);
+            logger.LogDebug("Refresh token expired for user {UserId}", entity.UserId);
             return Invalid(entity);
         }
 
@@ -102,6 +109,8 @@ public class RefreshTokenService(
         };
         context.RefreshTokens.Add(replacement);
         await context.SaveChangesAsync(cancellationToken);
+
+        logger.LogDebug("Refresh token rotated for user {UserId} device {DeviceId}", entity.UserId, entity.DeviceId);
 
         return new RefreshTokenRotationResultDto
         {
@@ -130,6 +139,7 @@ public class RefreshTokenService(
 
         entity.RevokedAtUtc = timeProvider.GetUtcNow().UtcDateTime;
         await context.SaveChangesAsync(cancellationToken);
+        logger.LogDebug("Refresh token revoked for user {UserId} device {DeviceId}", entity.UserId, entity.DeviceId);
         return true;
     }
 
@@ -158,6 +168,7 @@ public class RefreshTokenService(
         var now = timeProvider.GetUtcNow().UtcDateTime;
         await RevokeAllActiveAsync(userId, now, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
+        logger.LogDebug("All refresh tokens revoked for user {UserId}", userId);
     }
 
     private async Task RevokeAllActiveAsync(string userId, DateTime now, CancellationToken cancellationToken)

@@ -5,6 +5,7 @@ using MarketFlow.Application.Interfaces.Authentication;
 using MarketFlow.Domain.Models;
 using MarketFlow.Infrastructure.Options;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -16,15 +17,18 @@ public class JwtService : IJwtService
     private readonly UserManager<User> _userManager;
     private readonly JwtOptions _jwtOptions;
     private readonly TimeProvider _timeProvider;
+    private readonly ILogger<JwtService> _logger;
 
     public JwtService(
         UserManager<User> userManager,
         IOptions<AuthenticationOptions> options,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        ILogger<JwtService> logger)
     {
         _userManager = userManager;
         _jwtOptions = options.Value.Jwt;
         _timeProvider = timeProvider;
+        _logger = logger;
 
         if (string.IsNullOrWhiteSpace(_jwtOptions.SigningKey) || _jwtOptions.SigningKey.Length < 32)
             throw new InvalidOperationException(
@@ -39,6 +43,7 @@ public class JwtService : IJwtService
         var user = await _userManager.FindByIdAsync(userId);
         if (user is null)
         {
+            _logger.LogWarning("Access token requested for unknown user {UserId}", userId);
             return new AccessTokenResultDto
             {
                 Token = string.Empty,
@@ -76,6 +81,8 @@ public class JwtService : IJwtService
         };
 
         var token = new JsonWebTokenHandler().CreateToken(descriptor);
+
+        _logger.LogDebug("Access token generated for user {UserId}", user.Id);
 
         return new AccessTokenResultDto
         {
