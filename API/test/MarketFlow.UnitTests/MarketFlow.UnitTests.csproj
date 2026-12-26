@@ -2,6 +2,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\MarketFlow.Application\MarketFlow.Application.csproj" />
     <ProjectReference Include="..\..\src\MarketFlow.Domain\MarketFlow.Domain.csproj" />
+    <ProjectReference Include="..\..\src\MarketFlow.Infrastructure\MarketFlow.Infrastructure.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="coverlet.collector" PrivateAssets="all" />
