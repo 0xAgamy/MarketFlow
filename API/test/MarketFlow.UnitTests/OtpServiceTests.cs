@@ -1,3 +1,4 @@
+using FluentAssertions;
 using MarketFlow.Infrastructure.Options;
 using MarketFlow.Infrastructure.Services.Authentication;
 using Microsoft.Extensions.Options;
@@ -16,8 +17,8 @@ public class OtpServiceTests
     {
         var otp = CreateService().GenerateOtp();
 
-        Assert.Equal(6, otp.Length);
-        Assert.All(otp, c => Assert.True(char.IsDigit(c)));
+        otp.Should().HaveLength(6);
+        otp.All(char.IsDigit).Should().BeTrue();
     }
 
     [Fact]
@@ -25,15 +26,14 @@ public class OtpServiceTests
     {
         var service = CreateService();
 
-        Assert.Equal(service.HashOtp("123456"), service.HashOtp("123456"));
+        service.HashOtp("123456").Should().Be(service.HashOtp("123456"));
     }
 
     [Fact]
     public void HashOtp_differs_with_different_pepper()
     {
-        Assert.NotEqual(
-            CreateService("pepper-one").HashOtp("123456"),
-            CreateService("pepper-two").HashOtp("123456"));
+        CreateService("pepper-one").HashOtp("123456")
+            .Should().NotBe(CreateService("pepper-two").HashOtp("123456"));
     }
 
     [Fact]
@@ -42,8 +42,8 @@ public class OtpServiceTests
         var service = CreateService();
         var hash = service.HashOtp("042069");
 
-        Assert.True(service.VerifyOtp("042069", hash));
-        Assert.False(service.VerifyOtp("123456", hash));
-        Assert.False(service.VerifyOtp("042069", string.Empty));
+        service.VerifyOtp("042069", hash).Should().BeTrue();
+        service.VerifyOtp("123456", hash).Should().BeFalse();
+        service.VerifyOtp("042069", string.Empty).Should().BeFalse();
     }
 }
