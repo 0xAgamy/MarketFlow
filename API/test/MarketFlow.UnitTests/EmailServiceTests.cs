@@ -16,7 +16,7 @@ public class EmailServiceTests
             NullLogger<SmtpEmailService>.Instance);
 
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => service.SendEmailAsync("user@example.com", "Subject", "Body"));
+            () => service.SendEmailAsync("user@example.com", "Subject", "Body", TestContext.Current.CancellationToken));
     }
 
     [Fact]
