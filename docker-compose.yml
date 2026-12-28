@@ -20,5 +20,18 @@ services:
       retries: 10
       start_period: 30s
 
+ 
+  aspire-dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:latest@sha256:e2b7cf9a4ead932de46c6fa2a289c7d6159cfcf06a51aa65f38253a8fae75407
+    container_name: marketflow-aspire-dashboard
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18888:18888"
+      - "127.0.0.1:4317:18889"
+    environment:
+      DOTNET_ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL: "http://+:18889"
+      DOTNET_ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL: "http://+:18890"
+      DOTNET_ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS_LOGIN: "true"
+
 volumes:
   mssql_data:

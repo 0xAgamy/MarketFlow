@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using MarketFlow.Api.Errors;
@@ -19,6 +20,9 @@ public class ExceptionMiddleware(IHostEnvironment env,
         {
             logger.LogError(ex, "Unhandled exception for {Method} {Path}",
                             context.Request.Method, context.Request.Path);
+
+            Activity.Current?.AddException(ex);
+            Activity.Current?.SetStatus(ActivityStatusCode.Error, "Unhandled exception");
 
             context.Response.ContentType = "application/json";
             context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;

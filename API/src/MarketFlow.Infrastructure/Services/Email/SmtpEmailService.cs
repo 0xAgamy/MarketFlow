@@ -1,6 +1,7 @@
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MarketFlow.Application.Interfaces.Email;
+using MarketFlow.Infrastructure.Logging;
 using MarketFlow.Infrastructure.Options;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -8,10 +9,7 @@ using MimeKit;
 
 namespace MarketFlow.Infrastructure.Services.Email;
 
-/// <summary>
-/// The single email sending path: MailKit over SMTP with STARTTLS + authentication
-/// (Google SMTP: smtp.gmail.com:587 with an App Password).
-/// </summary>
+
 public class SmtpEmailService(
     IOptions<EmailOptions> options,
     ILogger<SmtpEmailService> logger) : IEmailService
@@ -39,17 +37,28 @@ public class SmtpEmailService(
         message.Subject = subject;
         message.Body = new TextPart("plain") { Text = body };
 
-        using var client = new SmtpClient();
-        await client.ConnectAsync(emailOptions.Host, emailOptions.Port, SecureSocketOptions.StartTls, cancellationToken);
+        try
+        {
+            using var client = new SmtpClient();
+            await client.ConnectAsync(emailOptions.Host, emailOptions.Port, SecureSocketOptions.StartTls, cancellationToken);
 
-        // Google App Passwords are displayed grouped with spaces; the real password has none.
-        var password = emailOptions.Password.Replace(" ", string.Empty);
-        await client.AuthenticateAsync(emailOptions.UserName, password, cancellationToken);
+            var password = emailOptions.Password.Replace(" ", string.Empty);
+            await client.AuthenticateAsync(emailOptions.UserName, password, cancellationToken);
 
-        await client.SendAsync(message, cancellationToken);
-        await client.DisconnectAsync(true, cancellationToken);
+            await client.SendAsync(message, cancellationToken);
+            await client.DisconnectAsync(true, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            logger.LogDebug("Email send to {To} was cancelled", SafeLog.MaskEmail(to));
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to send email to {To} with subject {Subject}", SafeLog.MaskEmail(to), subject);
+            throw;
+        }
 
-        // Never log the body: it may contain OTP/reset codes.
-        logger.LogInformation("Email sent to {To} with subject {Subject}.", to, subject);
+        logger.LogInformation("Email sent to {To} with subject {Subject}.", SafeLog.MaskEmail(to), subject);
     }
 }
