@@ -66,7 +66,7 @@ public class RefreshTokenService(
 
         if (entity.IsRevoked)
         {
-            
+
             await RevokeAllActiveAsync(entity.UserId, now, cancellationToken);
             await context.SaveChangesAsync(cancellationToken);
 

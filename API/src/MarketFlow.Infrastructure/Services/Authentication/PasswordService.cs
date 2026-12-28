@@ -36,7 +36,7 @@ public class PasswordService(
         var user = await userManager.FindByEmailAsync(request.Email);
         if (user?.Email is null)
         {
-            
+
             logger.LogDebug("Password reset requested for unknown email {Email}", SafeLog.MaskEmail(request.Email));
             activity.SetOutcome("unknown_email");
             return ApiResponse.Ok(GenericResetMessage);
@@ -143,7 +143,7 @@ public class PasswordService(
             return ApiResponse.Fail("Invalid or expired code.", ApiErrorType.Unauthorized);
         }
 
-        
+
         var token = await userManager.GeneratePasswordResetTokenAsync(user);
         var result = await userManager.ResetPasswordAsync(user, token, request.NewPassword);
         if (!result.Succeeded)
