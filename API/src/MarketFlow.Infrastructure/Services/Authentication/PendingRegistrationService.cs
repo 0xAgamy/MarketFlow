@@ -157,7 +157,7 @@ public class PendingRegistrationService(
 
         var user = new User
         {
-            
+
             UserName = email,
             Email = email,
             DisplayName = pending.FullName,
