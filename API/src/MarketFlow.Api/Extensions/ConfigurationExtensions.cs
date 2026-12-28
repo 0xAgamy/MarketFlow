@@ -2,7 +2,7 @@ namespace MarketFlow.Api.Extensions;
 
 public static class ConfigurationExtensions
 {
-    public static WebApplicationBuilder LoadExternalConfiguration(this WebApplicationBuilder builder)
+    public static WebApplicationBuilder LoadExternalConfiguration(this WebApplicationBuilder builder, string[] args)
     {
         var envDirectory = FindEnvDirectory(builder.Environment.ContentRootPath)
             ?? throw new InvalidOperationException(
@@ -14,6 +14,8 @@ public static class ConfigurationExtensions
             Path.Combine(envDirectory, $"appsettings.{builder.Environment.EnvironmentName}.json"),
             optional: true);
         builder.Configuration.AddJsonFile(Path.Combine(envDirectory, "config.json"), optional: false);
+        builder.Configuration.AddEnvironmentVariables();
+        builder.Configuration.AddCommandLine(args);
 
         return builder;
     }

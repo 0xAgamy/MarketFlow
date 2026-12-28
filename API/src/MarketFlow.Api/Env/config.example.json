@@ -25,5 +25,11 @@
     "Password": "<Google App Password (16 chars)>",
     "FromEmail": "<your Gmail address>",
     "FromName": "MarketFlow"
+  },
+  "OpenTelemetry": {
+    "Enabled": false,
+    "ServiceName": "MarketFlow.Api",
+    "Endpoint": "http://localhost:4317",
+    "SamplingRatio": 1.0
   }
 }

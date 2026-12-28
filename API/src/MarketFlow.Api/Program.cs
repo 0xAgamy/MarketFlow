@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using MarketFlow.Api.Extensions;
 using MarketFlow.Api.Middlewares;
@@ -5,10 +6,6 @@ using MarketFlow.Infrastructure;
 using MarketFlow.Infrastructure.Options;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
-using OpenTelemetry;
-using OpenTelemetry.Metrics;
-using OpenTelemetry.Resources;
-using OpenTelemetry.Trace;
 using Serilog;
 using Serilog.Context;
 
@@ -22,7 +19,7 @@ try
 {
     var builder = WebApplication.CreateBuilder(args);
 
-    builder.LoadExternalConfiguration();
+    builder.LoadExternalConfiguration(args);
     builder.Host.UseSerilog((context, loggerConfiguration) => loggerConfiguration
         .ReadFrom.Configuration(context.Configuration)
         .Enrich.FromLogContext()
@@ -33,21 +30,11 @@ try
 
     var otelOptions = builder.Configuration.GetSection(OpenTelemetryOptions.SectionName)
         .Get<OpenTelemetryOptions>() ?? new OpenTelemetryOptions();
-    if (otelOptions.Enabled)
+    if (otelOptions.Enabled && !builder.Services.AddOpenTelemetryMonitoring(otelOptions))
     {
-        var samplingRatio = Math.Clamp(otelOptions.SamplingRatio, 0.0, 1.0);
-        builder.Services.AddOpenTelemetry()
-            .ConfigureResource(resource => resource.AddService(otelOptions.ServiceName))
-            .WithTracing(tracing => tracing
-                .AddAspNetCoreInstrumentation()
-                .AddEntityFrameworkCoreInstrumentation()
-                .AddSource("MarketFlow.Auth")
-                .SetSampler(new ParentBasedSampler(new TraceIdRatioBasedSampler(samplingRatio)))
-                .AddOtlpExporter(options => options.Endpoint = new Uri(otelOptions.Endpoint)))
-            .WithMetrics(metrics => metrics
-                .AddAspNetCoreInstrumentation()
-                .AddRuntimeInstrumentation()
-                .AddOtlpExporter(options => options.Endpoint = new Uri(otelOptions.Endpoint)));
+        Log.Warning(
+            "OpenTelemetry endpoint '{Endpoint}' is not a valid absolute URI; telemetry export is disabled",
+            otelOptions.Endpoint);
     }
 
     var jwtSection = builder.Configuration.GetSection("Authentication:Jwt");
@@ -85,7 +72,13 @@ try
 
     app.Use(async (context, next) =>
     {
-        using (LogContext.PushProperty("CorrelationId", context.TraceIdentifier))
+        // Prefer the OpenTelemetry TraceId so logs correlate with traces in the
+        // dashboard; fall back to Kestrel's TraceIdentifier when no activity exists.
+        var correlationId = Activity.Current?.TraceId.ToString();
+        if (string.IsNullOrWhiteSpace(correlationId) || correlationId.All(c => c == '0'))
+            correlationId = context.TraceIdentifier;
+
+        using (LogContext.PushProperty("CorrelationId", correlationId))
         {
             await next();
         }
@@ -115,6 +108,7 @@ try
 catch (Exception ex)
 {
     Log.Fatal(ex, "Application terminated unexpectedly");
+    Environment.ExitCode = 1;
 }
 finally
 {
