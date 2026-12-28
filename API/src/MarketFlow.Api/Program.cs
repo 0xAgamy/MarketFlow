@@ -2,8 +2,13 @@ using System.Text;
 using MarketFlow.Api.Extensions;
 using MarketFlow.Api.Middlewares;
 using MarketFlow.Infrastructure;
+using MarketFlow.Infrastructure.Options;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
+using OpenTelemetry;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 using Serilog;
 using Serilog.Context;
 
@@ -25,6 +30,25 @@ try
 
     builder.Services.AddApiServices();
     builder.Services.AddInfrastructure(builder.Configuration);
+
+    var otelOptions = builder.Configuration.GetSection(OpenTelemetryOptions.SectionName)
+        .Get<OpenTelemetryOptions>() ?? new OpenTelemetryOptions();
+    if (otelOptions.Enabled)
+    {
+        var samplingRatio = Math.Clamp(otelOptions.SamplingRatio, 0.0, 1.0);
+        builder.Services.AddOpenTelemetry()
+            .ConfigureResource(resource => resource.AddService(otelOptions.ServiceName))
+            .WithTracing(tracing => tracing
+                .AddAspNetCoreInstrumentation()
+                .AddEntityFrameworkCoreInstrumentation()
+                .AddSource("MarketFlow.Auth")
+                .SetSampler(new ParentBasedSampler(new TraceIdRatioBasedSampler(samplingRatio)))
+                .AddOtlpExporter(options => options.Endpoint = new Uri(otelOptions.Endpoint)))
+            .WithMetrics(metrics => metrics
+                .AddAspNetCoreInstrumentation()
+                .AddRuntimeInstrumentation()
+                .AddOtlpExporter(options => options.Endpoint = new Uri(otelOptions.Endpoint)));
+    }
 
     var jwtSection = builder.Configuration.GetSection("Authentication:Jwt");
     var signingKey = jwtSection["SigningKey"];

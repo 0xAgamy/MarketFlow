@@ -5,6 +5,7 @@ using MarketFlow.Application.Models;
 using MarketFlow.Domain.Models;
 using MarketFlow.Infrastructure.Data;
 using MarketFlow.Infrastructure.Options;
+using MarketFlow.Infrastructure.Telemetry;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -27,8 +28,11 @@ public class PendingRegistrationService(
         RegisterRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        using var activity = ActivitySources.Auth.StartActivity("auth.register");
+
         if (!string.Equals(request.Password, request.ConfirmPassword, StringComparison.Ordinal))
         {
+            activity.SetOutcome("validation_error");
             return ApiResponse<RegisterResponseDto>.Fail(
                 "Passwords do not match.",
                 ApiErrorType.Validation,
@@ -37,6 +41,7 @@ public class PendingRegistrationService(
 
         if (string.IsNullOrWhiteSpace(request.Email) || !request.Email.Contains('@'))
         {
+            activity.SetOutcome("validation_error");
             return ApiResponse<RegisterResponseDto>.Fail(
                 "A valid email is required.",
                 ApiErrorType.Validation,
@@ -45,6 +50,7 @@ public class PendingRegistrationService(
 
         if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6)
         {
+            activity.SetOutcome("validation_error");
             return ApiResponse<RegisterResponseDto>.Fail(
                 "Password must be at least 6 characters.",
                 ApiErrorType.Validation,
@@ -57,6 +63,7 @@ public class PendingRegistrationService(
         if (await userManager.FindByEmailAsync(email) is not null)
         {
             logger.LogWarning("Registration attempted for existing account {Email}", email);
+            activity.SetOutcome("conflict");
             return ApiResponse<RegisterResponseDto>.Fail(
                 "An account with this email already exists.",
                 ApiErrorType.Conflict);
@@ -93,6 +100,7 @@ public class PendingRegistrationService(
 
         await DispatchOtpAsync(email, otp, cancellationToken);
         logger.LogInformation("Registration started for {Email}; verification code sent", email);
+        activity.SetOutcome("started");
 
         return ApiResponse<RegisterResponseDto>.Ok(
             ToResponse(pending, now),
@@ -103,6 +111,8 @@ public class PendingRegistrationService(
         VerifyEmailOtpRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        using var activity = ActivitySources.Auth.StartActivity("auth.verify_email");
+
         var normalizedEmail = NormalizeEmail(request.Email);
         var now = timeProvider.GetUtcNow().UtcDateTime;
 
@@ -110,16 +120,19 @@ public class PendingRegistrationService(
             .FirstOrDefaultAsync(x => x.NormalizedEmail == normalizedEmail, cancellationToken);
         if (pending is null)
         {
+            activity.SetOutcome("not_found");
             return ApiResponse.Fail("No pending registration found for this email.", ApiErrorType.NotFound);
         }
 
         if (now >= pending.OtpExpiresAtUtc || now >= pending.ExpiresAtUtc)
         {
+            activity.SetOutcome("expired");
             return ApiResponse.Fail("Verification code expired. Request a new code.", ApiErrorType.Validation);
         }
 
         if (pending.OtpAttempts >= options.Value.MaxOtpAttempts)
         {
+            activity.SetOutcome("too_many_attempts");
             return ApiResponse.Fail("Too many attempts. Request a new code.", ApiErrorType.TooManyRequest);
         }
 
@@ -127,6 +140,7 @@ public class PendingRegistrationService(
         {
             pending.OtpAttempts++;
             logger.LogWarning("Invalid verification OTP attempt {Attempts} for {Email}", pending.OtpAttempts, pending.Email);
+            activity.SetOutcome("invalid_code");
             await context.SaveChangesAsync(cancellationToken);
             return ApiResponse.Fail("Invalid verification code.", ApiErrorType.Unauthorized);
         }
@@ -136,6 +150,7 @@ public class PendingRegistrationService(
         {
             context.PendingRegistrations.Remove(pending);
             await context.SaveChangesAsync(cancellationToken);
+            activity.SetOutcome("conflict");
             return ApiResponse.Fail("An account with this email already exists.", ApiErrorType.Conflict);
         }
 
@@ -154,6 +169,7 @@ public class PendingRegistrationService(
         var result = await userManager.CreateAsync(user);
         if (!result.Succeeded)
         {
+            activity.SetOutcome("creation_failed");
             return ApiResponse.Fail(
                 "Could not create the account.",
                 ApiErrorType.Validation,
@@ -166,6 +182,8 @@ public class PendingRegistrationService(
         await context.SaveChangesAsync(cancellationToken);
 
         logger.LogInformation("Account created for {Email} (user {UserId})", email, user.Id);
+        activity.SetUserId(user.Id);
+        activity.SetOutcome("created");
         return ApiResponse.Ok("Email verified. Registration completed.");
     }
 
@@ -173,6 +191,8 @@ public class PendingRegistrationService(
         ResendEmailOtpRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        using var activity = ActivitySources.Auth.StartActivity("auth.resend_otp");
+
         var normalizedEmail = NormalizeEmail(request.Email);
         var now = timeProvider.GetUtcNow().UtcDateTime;
 
@@ -180,6 +200,7 @@ public class PendingRegistrationService(
             .FirstOrDefaultAsync(x => x.NormalizedEmail == normalizedEmail, cancellationToken);
         if (pending is null)
         {
+            activity.SetOutcome("not_found");
             return ApiResponse<RegisterResponseDto>.Fail(
                 "No pending registration found for this email.",
                 ApiErrorType.NotFound);
@@ -189,6 +210,7 @@ public class PendingRegistrationService(
         {
             context.PendingRegistrations.Remove(pending);
             await context.SaveChangesAsync(cancellationToken);
+            activity.SetOutcome("expired");
             return ApiResponse<RegisterResponseDto>.Fail(
                 "Registration expired. Please register again.",
                 ApiErrorType.Validation);
@@ -197,6 +219,7 @@ public class PendingRegistrationService(
         if (pending.LastOtpSentAtUtc is { } lastSent
             && now - lastSent < TimeSpan.FromSeconds(options.Value.ResendCooldownSeconds))
         {
+            activity.SetOutcome("cooldown");
             return ApiResponse<RegisterResponseDto>.Fail(
                 "Please wait before requesting another code.",
                 ApiErrorType.TooManyRequest);
@@ -204,6 +227,7 @@ public class PendingRegistrationService(
 
         if (pending.ResendCount >= options.Value.MaxResendCount)
         {
+            activity.SetOutcome("too_many_resends");
             return ApiResponse<RegisterResponseDto>.Fail(
                 "Too many codes requested. Please register again later.",
                 ApiErrorType.TooManyRequest);
@@ -219,6 +243,7 @@ public class PendingRegistrationService(
         await context.SaveChangesAsync(cancellationToken);
         await DispatchOtpAsync(pending.Email, otp, cancellationToken);
         logger.LogInformation("Verification code resent to {Email} (resend count {ResendCount})", pending.Email, pending.ResendCount);
+        activity.SetOutcome("sent");
 
         return ApiResponse<RegisterResponseDto>.Ok(
             ToResponse(pending, now),

@@ -4,6 +4,7 @@ using MarketFlow.Application.Interfaces.Authentication;
 using MarketFlow.Application.Models;
 using MarketFlow.Domain.Models;
 using MarketFlow.Infrastructure.Data;
+using MarketFlow.Infrastructure.Telemetry;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -29,10 +30,13 @@ public class AuthService(
         LoginRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        using var activity = ActivitySources.Auth.StartActivity("auth.login");
+
         var user = await userManager.FindByEmailAsync(request.Email);
         if (user is null)
         {
             logger.LogWarning("Failed login attempt for unknown email {Email}", request.Email);
+            activity.SetOutcome("unknown_user");
             return ApiResponse<LoginResponseDto>.Fail(
                 "Invalid email or password.",
                 ApiErrorType.Unauthorized);
@@ -41,6 +45,7 @@ public class AuthService(
         if (!user.EmailConfirmed)
         {
             logger.LogWarning("Login blocked for unverified email {Email}", request.Email);
+            activity.SetOutcome("email_not_verified");
             return ApiResponse<LoginResponseDto>.Fail(
                 "Please verify your email before signing in.",
                 ApiErrorType.Forbidden);
@@ -49,6 +54,7 @@ public class AuthService(
         if (!await userManager.CheckPasswordAsync(user, request.Password))
         {
             logger.LogWarning("Failed login attempt for {Email}: wrong password", request.Email);
+            activity.SetOutcome("invalid_credentials");
             return ApiResponse<LoginResponseDto>.Fail(
                 "Invalid email or password.",
                 ApiErrorType.Unauthorized);
@@ -69,6 +75,8 @@ public class AuthService(
         var roles = await userManager.GetRolesAsync(user);
 
         logger.LogInformation("User {UserId} logged in from device {DeviceId}", user.Id, deviceId);
+        activity.SetUserId(user.Id);
+        activity.SetOutcome("success");
 
         return ApiResponse<LoginResponseDto>.Ok(
             new LoginResponseDto
@@ -114,9 +122,11 @@ public class AuthService(
         RefreshAccessTokenResponseDto request,
         CancellationToken cancellationToken = default)
     {
+        using var activity = ActivitySources.Auth.StartActivity("auth.refresh");
 
         if (string.IsNullOrWhiteSpace(request.RefreshToken))
         {
+            activity.SetOutcome("invalid_token");
             return ApiResponse<RefreshAccessTokenResponseDto>.Fail(
                 "Invalid refresh token.",
                 ApiErrorType.Unauthorized);
@@ -128,6 +138,13 @@ public class AuthService(
             logger.LogWarning("Refresh token reuse detected for user {UserId} device {DeviceId}; all sessions revoked", rotation.UserId, rotation.DeviceId);
         else if (rotation.Status == RefreshTokenRotationStatus.Invalid)
             logger.LogDebug("Refresh token rotation rejected as invalid");
+        activity.SetOutcome(rotation.Status switch
+        {
+            RefreshTokenRotationStatus.Rotated => "rotated",
+            RefreshTokenRotationStatus.Reused => "reused",
+            _ => "invalid"
+        });
+        activity.SetUserId(rotation.UserId);
 
         return rotation.Status switch
         {
@@ -145,13 +162,18 @@ public class AuthService(
         string userId,
         CancellationToken cancellationToken = default)
     {
+        using var activity = ActivitySources.Auth.StartActivity("auth.revoke_all_sessions");
+
         if (await userManager.FindByIdAsync(userId) is null)
         {
+            activity.SetOutcome("user_not_found");
             return ApiResponse.Fail("User not found.", ApiErrorType.NotFound);
         }
 
         await refreshTokenService.RevokeAllAsync(userId, cancellationToken);
         logger.LogInformation("All sessions revoked for user {UserId}", userId);
+        activity.SetUserId(userId);
+        activity.SetOutcome("revoked");
         return ApiResponse.Ok("All sessions revoked.");
     }
 
@@ -160,6 +182,8 @@ public class AuthService(
         DeleteAccountRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        using var activity = ActivitySources.Auth.StartActivity("auth.delete_account");
+
         var user = await userManager.FindByIdAsync(userId);
         if (user is null)
         {
@@ -169,6 +193,7 @@ public class AuthService(
         if (!await userManager.CheckPasswordAsync(user, request.Password))
         {
             logger.LogWarning("Failed delete-account attempt for user {UserId}: wrong password", userId);
+            activity.SetOutcome("invalid_credentials");
             return ApiResponse.Fail("Invalid password.", ApiErrorType.Unauthorized);
         }
 
@@ -192,6 +217,8 @@ public class AuthService(
         }
 
         logger.LogInformation("Account deleted for user {UserId}", userId);
+        activity.SetUserId(userId);
+        activity.SetOutcome("deleted");
         return ApiResponse.Ok("Account deleted.");
     }
 
@@ -199,8 +226,11 @@ public class AuthService(
         LogoutRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        using var activity = ActivitySources.Auth.StartActivity("auth.logout");
+
         var revoked = await refreshTokenService.RevokeByTokenAsync(request.RefreshToken, cancellationToken);
         logger.LogInformation("Logout requested; refresh token revoked: {Revoked}", revoked);
+        activity.SetOutcome(revoked ? "revoked" : "not_found");
         return ApiResponse.Ok("Logged out successfully.");
     }
 

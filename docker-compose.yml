@@ -20,5 +20,19 @@ services:
       retries: 10
       start_period: 30s
 
+  # Local OpenTelemetry backend (Aspire Dashboard): OTLP/gRPC on host 4317
+  # (container 18889), dashboard UI on host 18888. Dev-only: anonymous login allowed.
+  aspire-dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:latest
+    container_name: marketflow-aspire-dashboard
+    restart: unless-stopped
+    ports:
+      - "18888:18888"
+      - "4317:18889"
+    environment:
+      DOTNET_ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL: "http://+:18889"
+      DOTNET_ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL: "http://+:18890"
+      DOTNET_ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS_LOGIN: "true"
+
 volumes:
   mssql_data:

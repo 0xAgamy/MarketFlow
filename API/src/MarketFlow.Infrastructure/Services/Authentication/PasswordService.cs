@@ -5,6 +5,7 @@ using MarketFlow.Application.Models;
 using MarketFlow.Domain.Models;
 using MarketFlow.Infrastructure.Data;
 using MarketFlow.Infrastructure.Options;
+using MarketFlow.Infrastructure.Telemetry;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -28,12 +29,15 @@ public class PasswordService(
         ForgotPasswordRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        using var activity = ActivitySources.Auth.StartActivity("auth.request_reset");
+
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var user = await userManager.FindByEmailAsync(request.Email);
         if (user?.Email is null)
         {
             // Same response either way: do not reveal whether the account exists.
             logger.LogDebug("Password reset requested for unknown email {Email}", request.Email);
+            activity.SetOutcome("unknown_email");
             return ApiResponse.Ok(GenericResetMessage);
         }
 
@@ -49,6 +53,7 @@ public class PasswordService(
             && existing.LastCodeSentAtUtc is { } lastSent
             && now - lastSent < TimeSpan.FromSeconds(options.Value.ResendCooldownSeconds))
         {
+            activity.SetOutcome("cooldown_skipped");
             return ApiResponse.Ok(GenericResetMessage);
         }
 
@@ -82,6 +87,7 @@ public class PasswordService(
         await context.SaveChangesAsync(cancellationToken);
         await DispatchCodeAsync(user.Email, code, cancellationToken);
         logger.LogInformation("Password reset code sent to {Email}", user.Email);
+        activity.SetOutcome("code_sent");
 
         return ApiResponse.Ok(GenericResetMessage);
     }
@@ -90,8 +96,11 @@ public class PasswordService(
         ResetPasswordRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        using var activity = ActivitySources.Auth.StartActivity("auth.reset_password");
+
         if (!string.Equals(request.NewPassword, request.ConfirmPassword, StringComparison.Ordinal))
         {
+            activity.SetOutcome("validation_error");
             return ApiResponse.Fail(
                 "Passwords do not match.",
                 ApiErrorType.Validation,
@@ -102,6 +111,7 @@ public class PasswordService(
         var user = await userManager.FindByEmailAsync(request.Email);
         if (user is null)
         {
+            activity.SetOutcome("invalid_or_expired");
             return ApiResponse.Fail("Invalid or expired code.", ApiErrorType.Unauthorized);
         }
 
@@ -113,11 +123,13 @@ public class PasswordService(
 
         if (reset is null || reset.ExpiresAtUtc <= now)
         {
+            activity.SetOutcome("invalid_or_expired");
             return ApiResponse.Fail("Invalid or expired code.", ApiErrorType.Unauthorized);
         }
 
         if (reset.Attempts >= options.Value.MaxOtpAttempts)
         {
+            activity.SetOutcome("too_many_attempts");
             return ApiResponse.Fail("Too many attempts. Request a new code.", ApiErrorType.TooManyRequest);
         }
 
@@ -125,6 +137,7 @@ public class PasswordService(
         {
             reset.Attempts++;
             logger.LogWarning("Invalid password reset code attempt {Attempts} for {Email}", reset.Attempts, request.Email);
+            activity.SetOutcome("invalid_code");
             await context.SaveChangesAsync(cancellationToken);
             return ApiResponse.Fail("Invalid or expired code.", ApiErrorType.Unauthorized);
         }
@@ -135,6 +148,7 @@ public class PasswordService(
         if (!result.Succeeded)
         {
             logger.LogWarning("Password reset rejected for {Email}: {ErrorCodes}", request.Email, string.Join(",", result.Errors.Select(e => e.Code)));
+            activity.SetOutcome("policy_rejected");
             return ApiResponse.Fail(
                 "Could not reset the password.",
                 ApiErrorType.Validation,
@@ -147,6 +161,8 @@ public class PasswordService(
         await context.SaveChangesAsync(cancellationToken);
 
         logger.LogInformation("Password reset completed for {Email}", request.Email);
+        activity.SetUserId(user.Id);
+        activity.SetOutcome("completed");
         return ApiResponse.Ok("Password reset successfully.");
     }
 
