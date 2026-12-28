@@ -4,6 +4,7 @@ using MarketFlow.Application.Interfaces.Email;
 using MarketFlow.Application.Models;
 using MarketFlow.Domain.Models;
 using MarketFlow.Infrastructure.Data;
+using MarketFlow.Infrastructure.Logging;
 using MarketFlow.Infrastructure.Options;
 using MarketFlow.Infrastructure.Telemetry;
 using Microsoft.AspNetCore.Identity;
@@ -62,7 +63,7 @@ public class PendingRegistrationService(
 
         if (await userManager.FindByEmailAsync(email) is not null)
         {
-            logger.LogWarning("Registration attempted for existing account {Email}", email);
+            logger.LogWarning("Registration attempted for existing account {Email}", SafeLog.MaskEmail(email));
             activity.SetOutcome("conflict");
             return ApiResponse<RegisterResponseDto>.Fail(
                 "An account with this email already exists.",
@@ -99,7 +100,7 @@ public class PendingRegistrationService(
         await context.SaveChangesAsync(cancellationToken);
 
         await DispatchOtpAsync(email, otp, cancellationToken);
-        logger.LogInformation("Registration started for {Email}; verification code sent", email);
+        logger.LogInformation("Registration started for {Email}; verification code sent", SafeLog.MaskEmail(email));
         activity.SetOutcome("started");
 
         return ApiResponse<RegisterResponseDto>.Ok(
@@ -139,7 +140,7 @@ public class PendingRegistrationService(
         if (!otpService.VerifyOtp(request.Otp, pending.OtpHash))
         {
             pending.OtpAttempts++;
-            logger.LogWarning("Invalid verification OTP attempt {Attempts} for {Email}", pending.OtpAttempts, pending.Email);
+            logger.LogWarning("Invalid verification OTP attempt {Attempts} for {Email}", pending.OtpAttempts, SafeLog.MaskEmail(pending.Email));
             activity.SetOutcome("invalid_code");
             await context.SaveChangesAsync(cancellationToken);
             return ApiResponse.Fail("Invalid verification code.", ApiErrorType.Unauthorized);
@@ -156,8 +157,7 @@ public class PendingRegistrationService(
 
         var user = new User
         {
-            // FullName may contain spaces etc. and is not a valid Identity user name;
-            // the email is unique and always valid as a user name. FullName stays as DisplayName.
+            
             UserName = email,
             Email = email,
             DisplayName = pending.FullName,
@@ -181,7 +181,7 @@ public class PendingRegistrationService(
         context.PendingRegistrations.Remove(pending);
         await context.SaveChangesAsync(cancellationToken);
 
-        logger.LogInformation("Account created for {Email} (user {UserId})", email, user.Id);
+        logger.LogInformation("Account created for {Email} (user {UserId})", SafeLog.MaskEmail(email), user.Id);
         activity.SetUserId(user.Id);
         activity.SetOutcome("created");
         return ApiResponse.Ok("Email verified. Registration completed.");
@@ -242,7 +242,7 @@ public class PendingRegistrationService(
 
         await context.SaveChangesAsync(cancellationToken);
         await DispatchOtpAsync(pending.Email, otp, cancellationToken);
-        logger.LogInformation("Verification code resent to {Email} (resend count {ResendCount})", pending.Email, pending.ResendCount);
+        logger.LogInformation("Verification code resent to {Email} (resend count {ResendCount})", SafeLog.MaskEmail(pending.Email), pending.ResendCount);
         activity.SetOutcome("sent");
 
         return ApiResponse<RegisterResponseDto>.Ok(

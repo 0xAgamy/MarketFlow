@@ -4,6 +4,7 @@ using MarketFlow.Application.Interfaces.Authentication;
 using MarketFlow.Application.Models;
 using MarketFlow.Domain.Models;
 using MarketFlow.Infrastructure.Data;
+using MarketFlow.Infrastructure.Logging;
 using MarketFlow.Infrastructure.Telemetry;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -35,7 +36,7 @@ public class AuthService(
         var user = await userManager.FindByEmailAsync(request.Email);
         if (user is null)
         {
-            logger.LogWarning("Failed login attempt for unknown email {Email}", request.Email);
+            logger.LogWarning("Failed login attempt for unknown email {Email}", SafeLog.MaskEmail(request.Email));
             activity.SetOutcome("unknown_user");
             return ApiResponse<LoginResponseDto>.Fail(
                 "Invalid email or password.",
@@ -44,7 +45,7 @@ public class AuthService(
 
         if (!user.EmailConfirmed)
         {
-            logger.LogWarning("Login blocked for unverified email {Email}", request.Email);
+            logger.LogWarning("Login blocked for unverified email {Email}", SafeLog.MaskEmail(request.Email));
             activity.SetOutcome("email_not_verified");
             return ApiResponse<LoginResponseDto>.Fail(
                 "Please verify your email before signing in.",
@@ -53,7 +54,7 @@ public class AuthService(
 
         if (!await userManager.CheckPasswordAsync(user, request.Password))
         {
-            logger.LogWarning("Failed login attempt for {Email}: wrong password", request.Email);
+            logger.LogWarning("Failed login attempt for {Email}: wrong password", SafeLog.MaskEmail(request.Email));
             activity.SetOutcome("invalid_credentials");
             return ApiResponse<LoginResponseDto>.Fail(
                 "Invalid email or password.",
@@ -74,7 +75,7 @@ public class AuthService(
 
         var roles = await userManager.GetRolesAsync(user);
 
-        logger.LogInformation("User {UserId} logged in from device {DeviceId}", user.Id, deviceId);
+        logger.LogInformation("User {UserId} logged in from device {DeviceId}", user.Id, SafeLog.Sanitize(deviceId));
         activity.SetUserId(user.Id);
         activity.SetOutcome("success");
 
@@ -135,7 +136,7 @@ public class AuthService(
         var rotation = await refreshTokenService.RotateAsync(request.RefreshToken, cancellationToken);
 
         if (rotation.Status == RefreshTokenRotationStatus.Reused)
-            logger.LogWarning("Refresh token reuse detected for user {UserId} device {DeviceId}; all sessions revoked", rotation.UserId, rotation.DeviceId);
+            logger.LogWarning("Refresh token reuse detected for user {UserId} device {DeviceId}; all sessions revoked", rotation.UserId, SafeLog.Sanitize(rotation.DeviceId));
         else if (rotation.Status == RefreshTokenRotationStatus.Invalid)
             logger.LogDebug("Refresh token rotation rejected as invalid");
         activity.SetOutcome(rotation.Status switch
@@ -187,6 +188,7 @@ public class AuthService(
         var user = await userManager.FindByIdAsync(userId);
         if (user is null)
         {
+            activity.SetOutcome("user_not_found");
             return ApiResponse.Fail("User not found.", ApiErrorType.NotFound);
         }
 

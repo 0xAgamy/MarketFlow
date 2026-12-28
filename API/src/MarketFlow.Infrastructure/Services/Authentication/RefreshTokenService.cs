@@ -5,6 +5,7 @@ using MarketFlow.Application.Enums;
 using MarketFlow.Application.Interfaces.Authentication;
 using MarketFlow.Domain.Models;
 using MarketFlow.Infrastructure.Data;
+using MarketFlow.Infrastructure.Logging;
 using MarketFlow.Infrastructure.Options;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -40,7 +41,7 @@ public class RefreshTokenService(
         context.RefreshTokens.Add(entity);
         await context.SaveChangesAsync(cancellationToken);
 
-        logger.LogDebug("Refresh token created for user {UserId} device {DeviceId}", entity.UserId, entity.DeviceId);
+        logger.LogDebug("Refresh token created for user {UserId} device {DeviceId}", entity.UserId, SafeLog.Sanitize(entity.DeviceId));
 
         return new RefreshTokenResultDto
         {
@@ -65,12 +66,9 @@ public class RefreshTokenService(
 
         if (entity.IsRevoked)
         {
-            // A revoked token was presented again: treat as reuse/theft and
-            // revoke every session for this user.
+            
             await RevokeAllActiveAsync(entity.UserId, now, cancellationToken);
             await context.SaveChangesAsync(cancellationToken);
-
-            logger.LogWarning("Refresh token reuse detected for user {UserId} device {DeviceId}; all sessions revoked", entity.UserId, entity.DeviceId);
 
             return new RefreshTokenRotationResultDto
             {
@@ -110,7 +108,7 @@ public class RefreshTokenService(
         context.RefreshTokens.Add(replacement);
         await context.SaveChangesAsync(cancellationToken);
 
-        logger.LogDebug("Refresh token rotated for user {UserId} device {DeviceId}", entity.UserId, entity.DeviceId);
+        logger.LogDebug("Refresh token rotated for user {UserId} device {DeviceId}", entity.UserId, SafeLog.Sanitize(entity.DeviceId));
 
         return new RefreshTokenRotationResultDto
         {
@@ -139,7 +137,7 @@ public class RefreshTokenService(
 
         entity.RevokedAtUtc = timeProvider.GetUtcNow().UtcDateTime;
         await context.SaveChangesAsync(cancellationToken);
-        logger.LogDebug("Refresh token revoked for user {UserId} device {DeviceId}", entity.UserId, entity.DeviceId);
+        logger.LogDebug("Refresh token revoked for user {UserId} device {DeviceId}", entity.UserId, SafeLog.Sanitize(entity.DeviceId));
         return true;
     }
 

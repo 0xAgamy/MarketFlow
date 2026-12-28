@@ -4,6 +4,7 @@ using MarketFlow.Application.Interfaces.Email;
 using MarketFlow.Application.Models;
 using MarketFlow.Domain.Models;
 using MarketFlow.Infrastructure.Data;
+using MarketFlow.Infrastructure.Logging;
 using MarketFlow.Infrastructure.Options;
 using MarketFlow.Infrastructure.Telemetry;
 using Microsoft.AspNetCore.Identity;
@@ -35,8 +36,8 @@ public class PasswordService(
         var user = await userManager.FindByEmailAsync(request.Email);
         if (user?.Email is null)
         {
-            // Same response either way: do not reveal whether the account exists.
-            logger.LogDebug("Password reset requested for unknown email {Email}", request.Email);
+            
+            logger.LogDebug("Password reset requested for unknown email {Email}", SafeLog.MaskEmail(request.Email));
             activity.SetOutcome("unknown_email");
             return ApiResponse.Ok(GenericResetMessage);
         }
@@ -86,7 +87,7 @@ public class PasswordService(
 
         await context.SaveChangesAsync(cancellationToken);
         await DispatchCodeAsync(user.Email, code, cancellationToken);
-        logger.LogInformation("Password reset code sent to {Email}", user.Email);
+        logger.LogInformation("Password reset code sent to {Email}", SafeLog.MaskEmail(user.Email));
         activity.SetOutcome("code_sent");
 
         return ApiResponse.Ok(GenericResetMessage);
@@ -136,18 +137,18 @@ public class PasswordService(
         if (!otpService.VerifyOtp(request.Code, reset.CodeHash))
         {
             reset.Attempts++;
-            logger.LogWarning("Invalid password reset code attempt {Attempts} for {Email}", reset.Attempts, request.Email);
+            logger.LogWarning("Invalid password reset code attempt {Attempts} for {Email}", reset.Attempts, SafeLog.MaskEmail(request.Email));
             activity.SetOutcome("invalid_code");
             await context.SaveChangesAsync(cancellationToken);
             return ApiResponse.Fail("Invalid or expired code.", ApiErrorType.Unauthorized);
         }
 
-        // Code verified: mint a short-lived Identity token and reset with it immediately.
+        
         var token = await userManager.GeneratePasswordResetTokenAsync(user);
         var result = await userManager.ResetPasswordAsync(user, token, request.NewPassword);
         if (!result.Succeeded)
         {
-            logger.LogWarning("Password reset rejected for {Email}: {ErrorCodes}", request.Email, string.Join(",", result.Errors.Select(e => e.Code)));
+            logger.LogWarning("Password reset rejected for {Email}: {ErrorCodes}", SafeLog.MaskEmail(request.Email), string.Join(",", result.Errors.Select(e => e.Code)));
             activity.SetOutcome("policy_rejected");
             return ApiResponse.Fail(
                 "Could not reset the password.",
@@ -160,7 +161,7 @@ public class PasswordService(
         reset.UsedAtUtc = now;
         await context.SaveChangesAsync(cancellationToken);
 
-        logger.LogInformation("Password reset completed for {Email}", request.Email);
+        logger.LogInformation("Password reset completed for {Email}", SafeLog.MaskEmail(request.Email));
         activity.SetUserId(user.Id);
         activity.SetOutcome("completed");
         return ApiResponse.Ok("Password reset successfully.");
