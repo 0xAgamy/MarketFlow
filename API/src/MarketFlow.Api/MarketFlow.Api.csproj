@@ -3,7 +3,7 @@
     <!-- dotnet-watch on Linux builds the static-web-assets manifest path from the raw
          IntermediateOutputPath; MSBuild's default has a backslash (obj\Debug\) which
          watch treats as a literal filename character. Forward slashes fix it. -->
-    <IntermediateOutputPath>obj/$(Configuration)/</IntermediateOutputPath>
+    <IntermediateOutputPath>$([System.String]::Copy('$(BaseIntermediateOutputPath)').Replace('\', '/'))$(Configuration)/</IntermediateOutputPath>
   </PropertyGroup>
 
   <!-- Secrets/templates under Env/ must not be copied to build/publish output. -->
