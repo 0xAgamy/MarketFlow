@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using MarketFlow.Infrastructure.Options;
 using MarketFlow.Infrastructure.Services.Authentication;
 using Microsoft.Extensions.Options;

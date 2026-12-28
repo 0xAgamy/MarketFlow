@@ -8,14 +8,20 @@
     <ProjectReference Include="..\..\src\MarketFlow.Application\MarketFlow.Application.csproj" />
     <ProjectReference Include="..\..\src\MarketFlow.Domain\MarketFlow.Domain.csproj" />
     <ProjectReference Include="..\..\src\MarketFlow.Infrastructure\MarketFlow.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\MarketFlow.Api\MarketFlow.Api.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="NSubstitute" />
-    <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="AwesomeAssertions" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
   </ItemGroup>
 
   <ItemGroup>
     <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
   </ItemGroup>
 </Project>

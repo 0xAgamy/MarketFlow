@@ -1,11 +1,13 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using MarketFlow.Application.DTOs.Authentication;
 using MarketFlow.Application.Enums;
 using MarketFlow.Application.Interfaces.Authentication;
 using MarketFlow.Application.Models;
 using MarketFlow.Domain.Models;
+using MarketFlow.Infrastructure.Data;
 using MarketFlow.Infrastructure.Services.Authentication;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -36,6 +38,7 @@ public class AuthServiceTests
         _userManager.FindByEmailAsync(Arg.Any<string>()).Returns(_user);
         _userManager.FindByIdAsync(Arg.Any<string>()).Returns(_user);
         _userManager.FindByIdAsync("missing").Returns((User?)null);
+        // Specific setups registered after catch-alls override them (NSubstitute uses the last matching setup).
         _userManager.CheckPasswordAsync(_user, Arg.Any<string>()).Returns(false);
         _userManager.CheckPasswordAsync(_user, CorrectPassword).Returns(true);
         _userManager.GetRolesAsync(_user).Returns(new List<string> { "Customer" });
@@ -87,6 +90,8 @@ public class AuthServiceTests
 
         result.Success.Should().BeFalse();
         result.ErrorType.Should().Be(ApiErrorType.Forbidden);
+        await _jwt.DidNotReceive().GenerateAccessTokenAsync(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await _refresh.DidNotReceive().CreateAsync(Arg.Any<CreateRefreshTokenDto>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -96,6 +101,8 @@ public class AuthServiceTests
 
         result.Success.Should().BeFalse();
         result.ErrorType.Should().Be(ApiErrorType.Unauthorized);
+        await _jwt.DidNotReceive().GenerateAccessTokenAsync(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await _refresh.DidNotReceive().CreateAsync(Arg.Any<CreateRefreshTokenDto>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -163,6 +170,7 @@ public class AuthServiceTests
         result.Data.Should().NotBeNull();
         result.Data!.AccessToken.Should().Be("access-token");
         result.Data.RefreshToken.Should().Be("refresh-2");
+        await _jwt.Received(1).GenerateAccessTokenAsync("user-1", "dev-1", Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -249,6 +257,51 @@ public class AuthServiceTests
         result.Success.Should().BeFalse();
         result.ErrorType.Should().Be(ApiErrorType.Unauthorized);
         await _refresh.DidNotReceive().RevokeAllAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Logout_unknown_token_still_succeeds()
+    {
+        _refresh.RevokeByTokenAsync("unknown-token", Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await _authService.LogoutAsync(
+            new LogoutRequestDto { RefreshToken = "unknown-token" },
+            TestContext.Current.CancellationToken);
+
+        result.Success.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task DeleteAccount_correct_password_revokes_sessions_and_deletes_user()
+    {
+        var options = new DbContextOptionsBuilder<StoreContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var context = new StoreContext(options);
+        var authService = new AuthService(
+            _userManager, _pending, _jwt, _refresh, context, NullLogger<AuthService>.Instance);
+        _userManager.DeleteAsync(_user).Returns(IdentityResult.Success);
+        _userManager.ClearReceivedCalls();
+
+        var result = await authService.DeleteAccountAsync(
+            "user-1", new DeleteAccountRequestDto { Password = CorrectPassword }, TestContext.Current.CancellationToken);
+
+        result.Success.Should().BeTrue();
+        await _refresh.Received(1).RevokeAllAsync("user-1", Arg.Any<CancellationToken>());
+        await _userManager.Received(1).DeleteAsync(_user);
+    }
+
+    [Fact]
+    public async Task Login_wrong_password_logs_warning_without_password()
+    {
+        var logger = new CapturingLogger<AuthService>();
+        var authService = new AuthService(
+            _userManager, _pending, _jwt, _refresh, null!, logger);
+
+        await authService.LoginAsync(Login(password: "WrongPass1!"), TestContext.Current.CancellationToken);
+
+        logger.Messages.Should().Contain(m => m.Contains("Failed login attempt"));
+        logger.Messages.Should().NotContain(m => m.Contains("WrongPass1!"));
     }
 
     [Fact]

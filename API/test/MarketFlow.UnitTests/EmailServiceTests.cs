@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using MarketFlow.Infrastructure.Options;
 using MarketFlow.Infrastructure.Services.Email;
 using Microsoft.Extensions.Configuration;
@@ -46,5 +46,26 @@ public class EmailServiceTests
         options.Password.Should().Be("abcd efgh ijkl mnop");
         options.FromEmail.Should().Be("someone@gmail.com");
         options.FromName.Should().Be("MarketFlow");
+    }
+
+    [Fact]
+    public async Task SendEmailAsync_logs_error_without_body_when_smtp_unreachable()
+    {
+        var logger = new CapturingLogger<SmtpEmailService>();
+        var service = new SmtpEmailService(
+            Options.Create(new EmailOptions
+            {
+                Host = "localhost",
+                Port = 1,
+                UserName = "user@example.com",
+                Password = "dummy-password",
+                FromEmail = "from@example.com"
+            }),
+            logger);
+
+        await Assert.ThrowsAnyAsync<Exception>(async () => await service.SendEmailAsync(
+            "to@example.com", "Subject", "Body with secret code 123456", TestContext.Current.CancellationToken));
+        logger.Messages.Should().Contain(m => m.Contains("Failed to send email"));
+        logger.Messages.Should().NotContain(m => m.Contains("123456"));
     }
 }
