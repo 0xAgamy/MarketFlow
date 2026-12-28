@@ -1,4 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <!-- dotnet-watch on Linux builds the static-web-assets manifest path from the raw
+         IntermediateOutputPath; MSBuild's default has a backslash (obj\Debug\) which
+         watch treats as a literal filename character. Forward slashes fix it. -->
+    <IntermediateOutputPath>obj/$(Configuration)/</IntermediateOutputPath>
+  </PropertyGroup>
+
   <!-- Secrets/templates under Env/ must not be copied to build/publish output. -->
   <ItemGroup>
     <Content Remove="Env\config.json" />
