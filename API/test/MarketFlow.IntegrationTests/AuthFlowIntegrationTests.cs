@@ -16,45 +16,47 @@ using Testcontainers.MsSql;
 namespace MarketFlow.IntegrationTests;
 
 /// <summary>
-/// End-to-end auth flows against a real SQL Server (Testcontainers) using the
-/// production DI composition (<c>AddInfrastructure</c>) with a fake email service
-/// capturing outgoing OTP/reset codes. One container per test (fresh database).
+/// End-to-end auth flows against a real SQL Server (shared Testcontainers
+/// container, fresh database per test) using the production DI composition
+/// (<c>AddInfrastructure</c>) with a fake email service capturing OTP/reset codes.
+/// Requires Docker; skips cleanly when unavailable.
 /// </summary>
-public class AuthFlowIntegrationTests : IAsyncLifetime
+[Trait("Category", "Integration")]
+[Collection("SqlServer")]
+public class AuthFlowIntegrationTests(SqlServerFixture fixture) : IAsyncLifetime
 {
     private const string Password = "P@ssw0rd1!";
     private const string NewPassword = "P@ssw0rd2!";
 
-    private readonly MsSqlContainer _container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest")
-        .WithPassword("Your_strong_password_123")
-        .Build();
-
     private readonly List<(string To, string Subject, string Body)> _sentEmails = [];
-    private ServiceProvider _provider = null!;
+    private ServiceProvider? _provider;
 
     public async ValueTask InitializeAsync()
     {
-        await _container.StartAsync(TestContext.Current.CancellationToken);
+        if (!fixture.IsAvailable)
+            Assert.Skip("Docker is not available; integration tests require a Docker daemon.");
 
-        var connectionString = Regex.Replace(
-            _container.GetConnectionString(),
-            "Database=[^;]+",
-            "Database=MarketFlowIntegration",
-            RegexOptions.IgnoreCase);
+        var connectionString = fixture.GetDatabaseConnectionString(
+            $"MarketFlowIntegration_{Guid.NewGuid():N}");
 
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:DefaultConnection"] = connectionString,
-                ["Authentication:Jwt:SigningKey"] = "integration-test-signing-key-32-or-more-chars",
+                ["Authentication:Jwt:SigningKey"] = $"integration-{Guid.NewGuid():N}-signing-key",
                 ["Authentication:Jwt:Issuer"] = "MarketFlow",
                 ["Authentication:Jwt:Audience"] = "MarketFlow.Client",
-                ["Email:Host"] = "localhost",
-                ["Email:Port"] = "1025",
-                ["Email:Username"] = "test",
-                ["Email:Password"] = "test",
-                ["Email:FromEmail"] = "from@example.com",
-                ["Email:FromName"] = "MarketFlow"
+                // Pin the auth defaults this flow depends on (instead of silently
+                // inheriting production defaults that may change).
+                ["Authentication:RefreshTokenDays"] = "30",
+                ["Authentication:OtpValidMinutes"] = "10",
+                ["Authentication:PendingRegistrationValidMinutes"] = "30",
+                ["Authentication:PasswordResetValidMinutes"] = "15",
+                ["Authentication:ResendCooldownSeconds"] = "30",
+                ["Authentication:MaxOtpAttempts"] = "5",
+                ["Authentication:MaxResendCount"] = "5"
+                // No Email:* section: IEmailService is replaced below, so the
+                // SMTP implementation is never constructed in these tests.
             })
             .Build();
 
@@ -76,8 +78,23 @@ public class AuthFlowIntegrationTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        await _provider.DisposeAsync();
-        await _container.DisposeAsync();
+        if (_provider is null)
+            return;
+
+        try
+        {
+            await using var scope = _provider.CreateAsyncScope();
+            var context = scope.ServiceProvider.GetRequiredService<StoreContext>();
+            await context.Database.EnsureDeletedAsync(CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // Best-effort database cleanup; the shared container disposal removes everything anyway.
+        }
+        finally
+        {
+            await _provider.DisposeAsync();
+        }
     }
 
     [Fact]
@@ -85,28 +102,24 @@ public class AuthFlowIntegrationTests : IAsyncLifetime
     {
         var email = "flow@example.com";
         var ct = TestContext.Current.CancellationToken;
-        using var scope = _provider.CreateScope();
+        using var scope = _provider!.CreateScope();
         var auth = scope.ServiceProvider.GetRequiredService<IAuthService>();
         var passwords = scope.ServiceProvider.GetRequiredService<IPasswordService>();
 
-        var register = await auth.RegisterAsync(
-            new RegisterRequestDto { UserName = "Flow User", Email = email, Password = Password, ConfirmPassword = Password }, ct);
-        register.Success.Should().BeTrue(register.Message);
-
-        var code = ExtractCode(email, "Verify your email");
+        var code = await RegisterAsync(auth, email, Password, ct);
         var wrongCode = code == "000000" ? "111111" : "000000";
 
-        var wrongVerify = await auth.VerifyEmailAsyc(
-            new VerifyEmailOtpRequestDto { Email = email, Otp = wrongCode }, ct);
+        var wrongVerify = await VerifyAsync(auth, email, wrongCode, ct);
         wrongVerify.Success.Should().BeFalse();
+        wrongVerify.ErrorType.Should().Be(ApiErrorType.Unauthorized);
 
-        var verify = await auth.VerifyEmailAsyc(
-            new VerifyEmailOtpRequestDto { Email = email, Otp = code }, ct);
+        var verify = await VerifyAsync(auth, email, code, ct);
         verify.Success.Should().BeTrue(verify.Message);
 
         var wrongLogin = await auth.LoginAsync(
             new LoginRequestDto { Email = email, Password = "WrongPass1!", DeviceId = "dev-1" }, ct);
         wrongLogin.Success.Should().BeFalse();
+        wrongLogin.ErrorType.Should().Be(ApiErrorType.Unauthorized);
 
         var login = await auth.LoginAsync(
             new LoginRequestDto { Email = email, Password = Password, DeviceId = "dev-1" }, ct);
@@ -119,12 +132,20 @@ public class AuthFlowIntegrationTests : IAsyncLifetime
         var refreshed = await auth.RefreshAcescTokenAsync(
             new RefreshAccessTokenResponseDto { RefreshToken = refreshToken }, ct);
         refreshed.Success.Should().BeTrue(refreshed.Message);
-        refreshed.Data!.RefreshToken.Should().NotBe(refreshToken);
+        refreshed.Data!.AccessToken.Should().NotBeEmpty();
+        refreshed.Data.RefreshToken.Should().NotBe(refreshToken);
+        var rotatedRefreshToken = refreshed.Data.RefreshToken;
 
         var reused = await auth.RefreshAcescTokenAsync(
             new RefreshAccessTokenResponseDto { RefreshToken = refreshToken }, ct);
         reused.Success.Should().BeFalse();
         reused.ErrorType.Should().Be(ApiErrorType.Unauthorized);
+
+        // Reuse detection must revoke every session, including the replacement token.
+        var afterReuse = await auth.RefreshAcescTokenAsync(
+            new RefreshAccessTokenResponseDto { RefreshToken = rotatedRefreshToken }, ct);
+        afterReuse.Success.Should().BeFalse();
+        afterReuse.ErrorType.Should().Be(ApiErrorType.Unauthorized);
 
         // Reuse revokes every session: log in again to continue the flow.
         var relogin = await auth.LoginAsync(
@@ -140,6 +161,7 @@ public class AuthFlowIntegrationTests : IAsyncLifetime
         var wrongReset = await passwords.ResetPasswordAsync(
             new ResetPasswordRequestDto { Email = email, Code = wrongResetCode, NewPassword = NewPassword, ConfirmPassword = NewPassword }, ct);
         wrongReset.Success.Should().BeFalse();
+        wrongReset.ErrorType.Should().Be(ApiErrorType.Unauthorized);
 
         var reset = await passwords.ResetPasswordAsync(
             new ResetPasswordRequestDto { Email = email, Code = resetCode, NewPassword = NewPassword, ConfirmPassword = NewPassword }, ct);
@@ -148,6 +170,7 @@ public class AuthFlowIntegrationTests : IAsyncLifetime
         var oldPasswordLogin = await auth.LoginAsync(
             new LoginRequestDto { Email = email, Password = Password, DeviceId = "dev-1" }, ct);
         oldPasswordLogin.Success.Should().BeFalse();
+        oldPasswordLogin.ErrorType.Should().Be(ApiErrorType.Unauthorized);
 
         var newLogin = await auth.LoginAsync(
             new LoginRequestDto { Email = email, Password = NewPassword, DeviceId = "dev-1" }, ct);
@@ -157,6 +180,7 @@ public class AuthFlowIntegrationTests : IAsyncLifetime
         var wrongDelete = await auth.DeleteAccountAsync(
             userId, new DeleteAccountRequestDto { Password = Password }, ct);
         wrongDelete.Success.Should().BeFalse();
+        wrongDelete.ErrorType.Should().Be(ApiErrorType.Unauthorized);
 
         var deleted = await auth.DeleteAccountAsync(
             userId, new DeleteAccountRequestDto { Password = NewPassword }, ct);
@@ -165,6 +189,7 @@ public class AuthFlowIntegrationTests : IAsyncLifetime
         var afterDeleteLogin = await auth.LoginAsync(
             new LoginRequestDto { Email = email, Password = NewPassword, DeviceId = "dev-1" }, ct);
         afterDeleteLogin.Success.Should().BeFalse();
+        afterDeleteLogin.ErrorType.Should().Be(ApiErrorType.Unauthorized);
     }
 
     [Fact]
@@ -172,39 +197,59 @@ public class AuthFlowIntegrationTests : IAsyncLifetime
     {
         var email = "duplicate@example.com";
         var ct = TestContext.Current.CancellationToken;
-        using var scope = _provider.CreateScope();
+        using var scope = _provider!.CreateScope();
         var auth = scope.ServiceProvider.GetRequiredService<IAuthService>();
 
-        await RegisterAndVerifyAsync(auth, email, ct);
+        await RegisterAndVerifyAsync(auth, email, Password, ct);
 
+        // Different password on the duplicate attempt: a silent overwrite would
+        // change the stored password and fail the original-password login below.
         var duplicate = await auth.RegisterAsync(
-            new RegisterRequestDto { UserName = "Flow User", Email = email, Password = Password, ConfirmPassword = Password }, ct);
+            new RegisterRequestDto { UserName = "Flow User", Email = email, Password = NewPassword, ConfirmPassword = NewPassword }, ct);
 
         duplicate.Success.Should().BeFalse();
         duplicate.ErrorType.Should().Be(ApiErrorType.Conflict);
+
+        var login = await auth.LoginAsync(
+            new LoginRequestDto { Email = email, Password = Password, DeviceId = "dev-1" }, ct);
+        login.Success.Should().BeTrue(login.Message);
     }
 
-    private async Task RegisterAndVerifyAsync(IAuthService auth, string email, CancellationToken cancellationToken)
+    private async Task<string> RegisterAsync(
+        IAuthService auth, string email, string password, CancellationToken cancellationToken)
     {
         var register = await auth.RegisterAsync(
-            new RegisterRequestDto { UserName = "Flow User", Email = email, Password = Password, ConfirmPassword = Password },
+            new RegisterRequestDto { UserName = "Flow User", Email = email, Password = password, ConfirmPassword = password },
             cancellationToken);
         register.Success.Should().BeTrue(register.Message);
 
-        var code = ExtractCode(email, "Verify your email");
-        var verify = await auth.VerifyEmailAsyc(
-            new VerifyEmailOtpRequestDto { Email = email, Otp = code }, cancellationToken);
+        return ExtractCode(email, "Verify your email");
+    }
+
+    private static Task<ApiResponse> VerifyAsync(
+        IAuthService auth, string email, string otp, CancellationToken cancellationToken)
+    {
+        return auth.VerifyEmailAsyc(
+            new VerifyEmailOtpRequestDto { Email = email, Otp = otp }, cancellationToken);
+    }
+
+    private async Task RegisterAndVerifyAsync(
+        IAuthService auth, string email, string password, CancellationToken cancellationToken)
+    {
+        var code = await RegisterAsync(auth, email, password, cancellationToken);
+        var verify = await VerifyAsync(auth, email, code, cancellationToken);
         verify.Success.Should().BeTrue(verify.Message);
     }
 
     private string ExtractCode(string email, string subjectPart)
     {
-        var mail = _sentEmails.LastOrDefault(m =>
-            m.To == email && m.Subject.Contains(subjectPart, StringComparison.OrdinalIgnoreCase));
-        mail.To.Should().NotBeNull($"an email with subject containing '{subjectPart}' should have been sent to {email}");
+        var matches = _sentEmails
+            .Where(m => m.To == email && m.Subject.Contains(subjectPart, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        matches.Should().ContainSingle($"exactly one '{subjectPart}' email should be sent to {email}");
 
-        var match = Regex.Match(mail.Body, @"\b\d{6}\b");
-        match.Success.Should().BeTrue($"email body should contain a 6-digit code, was: {mail.Body}");
-        return match.Value;
+        var match = Regex.Match(matches[0].Body, @"code is (\d{6})");
+        match.Success.Should().BeTrue($"email body should contain 'code is NNNNNN', was: {matches[0].Body}");
+        return match.Groups[1].Value;
     }
 }
